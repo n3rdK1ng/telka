@@ -8,67 +8,43 @@ export struct EntryData {
 
 component EntryRow inherits Rectangle {
     in property <EntryData> entry;
-    in property <bool> focused;
-    property <color> ink: focused ? Theme.on-ember : entry.folder ? Theme.text : Theme.faint;
-    border-radius: 12 * Theme.u;
-    background: focused ? Theme.ember : transparent;
+    // On the white highlight.
+    in property <bool> inverted;
 
-    if root.entry.folder: Icon {
+    Icon {
         x: 28 * Theme.u;
-        width: 40 * Theme.u;
+        width: 34 * Theme.u;
         height: self.width;
-        glyph: Glyph.folder;
-        ink: root.ink;
-    }
-    if !root.entry.folder: Path {
-        x: 38 * Theme.u;
-        width: 20 * Theme.u;
-        height: 24 * Theme.u;
-        fill: root.ink;
-        commands: "M 0 0 L 10 6 L 0 12 Z";
+        glyph: root.entry.folder ? Glyph.folder : Glyph.play;
+        ink: root.inverted ? Theme.on-ember : root.entry.folder ? Theme.text : Theme.faint;
     }
     Text {
-        x: 96 * Theme.u;
-        width: parent.width - 128 * Theme.u;
+        x: 84 * Theme.u;
+        width: parent.width - 112 * Theme.u;
         height: parent.height;
         text: root.entry.name;
-        color: root.focused ? Theme.on-ember : Theme.text;
-        font-size: 36 * Theme.u;
-        font-weight: root.focused ? 600 : 400;
+        color: root.inverted ? Theme.on-ember : Theme.text;
+        font-size: 30 * Theme.u;
+        font-weight: 500;
         overflow: elide;
         vertical-alignment: center;
     }
 }
 
-export component Browser inherits Rectangle {
+component Entries inherits Rectangle {
     in property <[EntryData]> entries;
+    in property <length> pitch;
     in property <int> focused-entry;
-    in property <string> status;
-    in property <bool> loading;
-    in property <string> hint;
-    // Lines up the icons with the title above.
-    property <length> outset: 28 * Theme.u;
-    // Nine whole entries fit, so that none is cut off at rest.
-    property <length> pitch: root.height / 9;
-    // Keeps the focused entry in the middle, except near both ends.
-    property <length> scroll: max(0px, min((focused-entry + 0.5) * pitch - root.height / 2,
-        entries.length * pitch - root.height));
     // Entries further away than this are not instantiated.
-    property <int> reach: 14;
-    animate scroll { duration: Theme.quick; easing: Theme.ease-out; }
-    clip: true;
-
-    out property <length> focus-y: root.y + (focused-entry + 0.5) * pitch - scroll;
-
+    in property <int> reach;
+    in property <bool> inverted;
     for entry[index] in root.entries: Rectangle {
-        x: Theme.margin - root.outset;
-        y: index * root.pitch - root.scroll;
-        width: root.width - 2 * self.x;
+        x: 0px;
+        y: index * root.pitch;
+        width: root.width;
         height: root.pitch;
-        if index > 0 && index != root.focused-entry && index != root.focused-entry + 1: Rectangle {
-            x: root.outset;
-            y: 0px;
-            width: parent.width - 2 * root.outset;
+        if !root.inverted: Rectangle {
+            y: parent.height;
             height: 1 * Theme.u;
             background: Theme.line;
         }
@@ -76,7 +52,75 @@ export component Browser inherits Rectangle {
             width: 100%;
             height: 100%;
             entry: entry;
-            focused: index == root.focused-entry;
+            inverted: root.inverted;
+        }
+    }
+}
+
+// One table with a gliding highlight, like `Surface`, but for any number of lines.
+export component Browser inherits Rectangle {
+    in property <[EntryData]> entries;
+    in property <int> focused-entry;
+    in property <string> status;
+    in property <bool> loading;
+    in property <string> hint;
+    in property <bool> pressed;
+    in property <bool> snap;
+    // Nine whole entries fit, so that none is cut off at rest.
+    property <length> pitch: (root.height - 1 * Theme.u) / 9;
+    property <length> board: root.width - 2 * Theme.margin;
+    property <length> target-y: focused-entry * pitch;
+    // Keeps the focused entry in the middle, except near both ends.
+    property <length> target-scroll: max(0px, min(target-y - 4 * pitch, (entries.length - 9) * pitch));
+
+    property <length> glide-y: target-y;
+    property <length> scroll: target-scroll;
+    property <length> press: pressed ? 5 * Theme.u : 0px;
+    animate glide-y, scroll { duration: root.snap ? 0ms : Theme.glide; easing: Theme.ease-out; }
+    animate press { duration: 90ms; easing: Theme.ease-out; }
+    out property <length> focus-y: root.y + target-y - target-scroll + pitch / 2;
+
+    Rectangle {
+        x: Theme.margin;
+        width: root.board + 1 * Theme.u;
+        height: root.height;
+        clip: true;
+        visible: root.entries.length > 0;
+
+        Entries {
+            x: 0px;
+            y: -root.scroll;
+            width: root.board;
+            height: 0px;
+            entries: root.entries;
+            pitch: root.pitch;
+            focused-entry: root.focused-entry;
+            reach: 14;
+        }
+        Rectangle {
+            height: min(root.height, root.entries.length * root.pitch + 1 * Theme.u);
+            y: 0px;
+            border-width: 1 * Theme.u;
+            border-color: Theme.line;
+        }
+        Rectangle {
+            x: root.press;
+            y: root.glide-y - root.scroll + root.press;
+            width: parent.width - 2 * root.press;
+            height: root.pitch + 1 * Theme.u - 2 * root.press;
+            background: Theme.ember;
+            clip: true;
+            Entries {
+                x: -parent.x;
+                y: -root.glide-y - root.press;
+                width: root.board;
+                height: 0px;
+                entries: root.entries;
+                pitch: root.pitch;
+                focused-entry: root.focused-entry;
+                reach: 9;
+                inverted: true;
+            }
         }
     }
 
@@ -91,20 +135,21 @@ export component Browser inherits Rectangle {
 
     if root.status != "" && (!root.loading || root.slow): VerticalLayout {
         x: Theme.margin;
-        y: 24 * Theme.u;
+        y: 0px;
         width: root.width - 2 * Theme.margin;
         spacing: 16 * Theme.u;
         alignment: start;
         Text {
             text: root.status;
             color: root.loading ? Theme.muted : Theme.text;
-            font-size: 36 * Theme.u;
+            font-size: 34 * Theme.u;
+            font-weight: 500;
             wrap: word-wrap;
         }
         if root.hint != "": Text {
             text: root.hint;
             color: Theme.muted;
-            font-size: 30 * Theme.u;
+            font-size: 26 * Theme.u;
             wrap: word-wrap;
         }
     }

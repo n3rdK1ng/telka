@@ -1,5 +1,6 @@
-// Geist, reduced to Latin letters and with digits of equal width. See fonts/OFL.txt.
+// See fonts/subset.py and fonts/OFL.txt.
 import "fonts/Geist.ttf";
+import "fonts/GeistMono.ttf";
 
 // All sizes are multiples of Theme.u: one pixel at 1080p, scaled with the window.
 export global Theme {
@@ -8,20 +9,28 @@ export global Theme {
     out property <length> margin: 96 * u;
     out property <length> safe-bottom: 54 * u;
 
-    out property <color> background: #09090b;
-    out property <color> surface: #18181b;
-    out property <color> raised: #27272a;
-    out property <color> line: #ffffff1f;
-    out property <color> text: #fafafa;
-    out property <color> muted: #a1a1aa;
-    out property <color> faint: #84848e;
-    // The only colour of the interface itself: something needs attention.
+    // Black, white and neutral grays only. White fills mean focus.
+    out property <color> background: #0a0a0a;
+    out property <color> surface: #141414;
+    out property <color> line: #ffffff24;
+    out property <color> text: #ededed;
+    out property <color> muted: #a1a1a1;
+    out property <color> faint: #7d7d7d;
+    // On white.
+    out property <color> inverse: #fafafa;
+    out property <color> on-inverse: #0a0a0a;
+    out property <color> on-inverse-muted: #5c5c5c;
+    // The only colour: something needs attention.
     out property <color> accent: #ff8b3d;
 
     // What has focus in a list, and the ink on it.
-    out property <color> ember: text;
-    out property <color> on-ember: background;
+    out property <color> ember: inverse;
+    out property <color> on-ember: on-inverse;
 
+    out property <string> mono: "Geist Mono";
+
+    // How long the highlight takes to its next place.
+    out property <duration> glide: 170ms;
     out property <duration> quick: 140ms;
     // Starts fast, so that the remote feels directly connected.
     out property <easing> ease-out: cubic-bezier(0.23, 1, 0.32, 1);

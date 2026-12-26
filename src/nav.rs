@@ -14,7 +14,32 @@ use crate::library::Entry;
 const PAGE: usize = 8;
 
 /// Tiles per line in the grid of all apps. The UI lays the grid out by this number.
-pub const GRID_COLUMNS: usize = 6;
+pub const GRID_COLUMNS: usize = 4;
+
+/// The same for a section of the home screen: the first has large tiles, the others small ones.
+pub const fn section_columns(row: usize) -> usize {
+    if row == 0 { 5 } else { 4 }
+}
+
+/// The column below or above `column` when lines are divided differently.
+fn nearest(column: usize, from: usize, to: usize) -> usize {
+    (2 * column + 1) * to / (2 * from)
+}
+
+/// Moves within lines of `columns` tiles. `None` if that would leave the tiles, except that Down
+/// reaches a last line that is too short to have a tile right below.
+fn step(focus: usize, len: usize, columns: usize, action: Action) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    match action {
+        Action::Up => focus.checked_sub(columns),
+        Action::Down => (focus / columns < last / columns).then(|| (focus + columns).min(last)),
+        Action::Left => (!focus.is_multiple_of(columns)).then(|| focus - 1),
+        Action::Right => {
+            (!(focus + 1).is_multiple_of(columns) && focus < last).then_some(focus + 1)
+        }
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -155,7 +180,7 @@ pub struct Nav {
     /// `levels` is in use.
     grid: Option<usize>,
     row: usize,
-    /// The focused column of every row.
+    /// The focused tile of every row, counted from its start. A long row wraps into lines.
     columns: Vec<usize>,
     /// Open directories, innermost last. Empty on the home screen.
     levels: Vec<Level>,
@@ -307,15 +332,22 @@ impl Nav {
     }
 
     fn handle_home(&mut self, action: Action) -> Option<Effect> {
-        let last_column = self.sections.get(self.row)?.tiles.len() - 1;
-        let column = &mut self.columns[self.row];
+        let focus = *self.columns.get(self.row)?;
+        let tiles = &self.sections[self.row].tiles;
         match action {
-            Action::Up => self.row = self.row.saturating_sub(1),
-            Action::Down => self.row = (self.row + 1).min(self.sections.len() - 1),
-            Action::Left => *column = column.saturating_sub(1),
-            Action::Right => *column = (*column + 1).min(last_column),
+            Action::Up | Action::Down | Action::Left | Action::Right => {
+                let next = step(focus, tiles.len(), section_columns(self.row), action);
+                match (next, action) {
+                    (Some(next), _) => self.columns[self.row] = next,
+                    (None, Action::Up) if self.row > 0 => self.enter_section(self.row - 1),
+                    (None, Action::Down) if self.row + 1 < self.sections.len() => {
+                        self.enter_section(self.row + 1);
+                    }
+                    _ => {}
+                }
+            }
             Action::Select => {
-                let tile = self.sections[self.row].tiles[*column].clone();
+                let tile = tiles[focus].clone();
                 return self.select(tile);
             }
             Action::Back => {}
@@ -327,19 +359,30 @@ impl Nav {
         None
     }
 
+    /// Goes to the tile nearest to the focused one, in the line that faces it.
+    fn enter_section(&mut self, row: usize) {
+        let (from, to) = (section_columns(self.row), section_columns(row));
+        let len = self.sections[row].tiles.len();
+        let line = if row < self.row { (len - 1) / to } else { 0 };
+        let focus = self.columns[self.row];
+        let here = focus % from;
+        // The focused line may end before the tile that would be nearest.
+        let end = (self.sections[self.row].tiles.len() - 1 - (focus - here)).min(from - 1);
+        // Going back returns to the very tile the focus came from, if this one is nearest to it.
+        let before = self.columns[row];
+        let came_from = before / to == line && nearest(before % to, to, from).min(end) == here;
+        if !came_from {
+            self.columns[row] = (line * to + nearest(here, from, to)).min(len - 1);
+        }
+        self.row = row;
+    }
+
     fn handle_grid(&mut self, action: Action) -> Option<Effect> {
         let focus = self.grid.as_mut()?;
-        let last = self.apps.len().saturating_sub(1);
-        let column = *focus % GRID_COLUMNS;
         match action {
-            Action::Up if *focus >= GRID_COLUMNS => *focus -= GRID_COLUMNS,
-            // The last line may be too short to have a tile right below.
-            Action::Down if *focus / GRID_COLUMNS < last / GRID_COLUMNS => {
-                *focus = (*focus + GRID_COLUMNS).min(last);
+            Action::Up | Action::Down | Action::Left | Action::Right => {
+                *focus = step(*focus, self.apps.len(), GRID_COLUMNS, action).unwrap_or(*focus);
             }
-            Action::Left if column > 0 => *focus -= 1,
-            Action::Right if column + 1 < GRID_COLUMNS => *focus = (*focus + 1).min(last),
-            Action::Up | Action::Down | Action::Left | Action::Right => {}
             Action::Select => {
                 let tile = self.apps.get(*focus)?.clone();
                 return self.select(tile);
@@ -541,7 +584,7 @@ pub mod tests {
     }
 
     #[test]
-    fn home_focus_stops_at_edges_and_is_kept_per_row() {
+    fn home_focus_stops_at_edges_and_returns_to_its_tile() {
         let mut nav = nav();
         press(&mut nav, &[Up, Left]);
         assert_eq!((nav.row(), nav.columns()), (0, &[0, 0][..]));
@@ -787,51 +830,69 @@ pub mod tests {
     }
 
     fn open_grid(nav: &mut Nav) {
-        assert_eq!(
-            press(nav, &[Down, Right, Right, Right, Right, Select]),
-            None
-        );
+        assert_eq!(press(nav, &[Down, Down, Select]), None);
         assert_eq!((nav.screen(), nav.depth()), (Screen::Apps, 1));
     }
 
     #[test]
     fn moves_between_the_large_row_more_and_the_grid() {
         let mut nav = tv(14);
-        press(&mut nav, &[Right, Right]);
         open_grid(&mut nav);
         assert_eq!(nav.grid_focus(), 0);
         press(&mut nav, &[Back]);
-        // Back on the tile that opened it; the large row remembers its own.
+        // Back on the tile that opened it.
         assert_eq!((nav.screen(), nav.row()), (Screen::Home, 1));
-        assert_eq!(nav.columns(), [2, 4]);
-        press(&mut nav, &[Up]);
-        assert_eq!(nav.row(), 0);
-        press(&mut nav, &[Down, Select, Home]);
+        assert_eq!(nav.columns(), [0, 4]);
+        press(&mut nav, &[Select, Home]);
         assert_eq!((nav.screen(), nav.row()), (Screen::Home, 1));
-        press(&mut nav, &[Home]);
+        press(&mut nav, &[Up, Up]);
+        assert_eq!((nav.row(), nav.columns()), (0, &[0, 0][..]));
+        press(&mut nav, &[Down, Home]);
         assert_eq!((nav.row(), nav.columns()), (0, &[0, 0][..]));
     }
 
     #[test]
+    fn up_and_down_go_to_the_nearest_tile_and_back() {
+        // From five tiles per line to four.
+        for (above, below) in [(0, 0), (1, 1), (2, 2), (3, 2), (4, 3)] {
+            let mut nav = tv(0);
+            press(&mut nav, &vec![Right; above]);
+            press(&mut nav, &[Down]);
+            assert_eq!((nav.row(), nav.columns()[1]), (1, below), "below {above}");
+            press(&mut nav, &[Up]);
+            assert_eq!((nav.row(), nav.columns()[0]), (0, above));
+        }
+        // After moving sideways it is the nearest one again, not the one of before.
+        let mut nav = tv(0);
+        press(&mut nav, &[Down, Right, Right, Right, Up]);
+        assert_eq!((nav.row(), nav.columns()), (0, &[4, 3][..]));
+        // The second line of "More" has one tile only.
+        press(&mut nav, &[Down, Down]);
+        assert_eq!((nav.row(), nav.columns()), (1, &[4, 4][..]));
+        press(&mut nav, &[Down, Right]);
+        assert_eq!((nav.row(), nav.columns()), (1, &[4, 4][..]));
+    }
+
+    #[test]
     fn grid_focus_stops_at_edges_and_reaches_a_short_last_line() {
-        // Two full lines and a last one with two tiles.
+        // Three full lines and a last one with two tiles.
         let mut nav = tv(14);
         open_grid(&mut nav);
         press(&mut nav, &[Up, Left]);
         assert_eq!(nav.grid_focus(), 0);
         press(&mut nav, &[Right; 9]);
-        assert_eq!(nav.grid_focus(), 5);
-        press(&mut nav, &[Down]);
+        assert_eq!(nav.grid_focus(), 3);
+        press(&mut nav, &[Down, Down]);
         assert_eq!(nav.grid_focus(), 11);
         press(&mut nav, &[Down]);
         assert_eq!(nav.grid_focus(), 13);
         press(&mut nav, &[Down, Right]);
         assert_eq!(nav.grid_focus(), 13);
         press(&mut nav, &[Up, Left]);
-        assert_eq!(nav.grid_focus(), 6);
+        assert_eq!(nav.grid_focus(), 8);
         let job = Job::App {
-            title: "App 26".into(),
-            package: "app.26".into(),
+            title: "App 28".into(),
+            package: "app.28".into(),
         };
         assert_eq!(press(&mut nav, &[Select]), Some(Effect::Launch(job)));
         assert_eq!(nav.screen(), Screen::Apps);
@@ -855,13 +916,13 @@ pub mod tests {
         let text = toml::to_string(&nav.snapshot()).unwrap();
 
         nav.set_apps((22..30).map(app).collect());
-        assert_eq!(nav.grid_focus(), 5);
+        assert_eq!(nav.grid_focus(), 3);
         nav.set_apps(vec![app(1), app(2)]);
         assert_eq!(nav.grid_focus(), 1);
 
         let mut nav = tv(14);
         assert_eq!(nav.restore(toml::from_str(&text).unwrap()), None);
-        assert_eq!((nav.screen(), nav.grid_focus()), (Screen::Apps, 7));
+        assert_eq!((nav.screen(), nav.grid_focus()), (Screen::Apps, 5));
     }
 
     #[test]

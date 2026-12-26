@@ -1,0 +1,98 @@
+import { Theme } from "theme.slint";
+
+// hearth / Folder                                             Sat 26 December  16:41
+export component Header inherits Rectangle {
+    // Empty on the home screen.
+    in property <string> title;
+    in property <string> clock;
+    in property <string> date;
+
+    HorizontalLayout {
+        x: Theme.margin;
+        width: root.width - 2 * Theme.margin;
+        height: 48 * Theme.u;
+        spacing: 20 * Theme.u;
+        Text {
+            text: "hearth";
+            color: root.title == "" ? Theme.text : Theme.muted;
+            font-size: 32 * Theme.u;
+            font-weight: 600;
+            letter-spacing: -0.6 * Theme.u;
+            vertical-alignment: center;
+        }
+        if root.title != "": Path {
+            width: 14 * Theme.u;
+            stroke: Theme.faint;
+            stroke-width: 2 * Theme.u;
+            viewbox-width: 14;
+            viewbox-height: 48;
+            commands: "M 1 38 L 13 10";
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            color: Theme.text;
+            font-size: 32 * Theme.u;
+            font-weight: 600;
+            letter-spacing: -0.6 * Theme.u;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.date;
+            color: Theme.faint;
+            font-size: 26 * Theme.u;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.clock;
+            color: Theme.text;
+            font-size: 26 * Theme.u;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Hint inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> text;
+    spacing: 12 * Theme.u;
+    Rectangle {
+        width: cap.preferred-width + 20 * Theme.u;
+        height: 34 * Theme.u;
+        border-radius: 6 * Theme.u;
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+        background: Theme.surface;
+        cap := Text {
+            text: root.key;
+            color: Theme.muted;
+            font-size: 20 * Theme.u;
+            font-weight: 500;
+        }
+    }
+    Text {
+        text: root.text;
+        color: Theme.faint;
+        font-size: 22 * Theme.u;
+        vertical-alignment: center;
+    }
+}
+
+// What the remote's keys do here.
+export component Footer inherits Rectangle {
+    in property <bool> home;
+    in property <bool> folder;
+    HorizontalLayout {
+        x: Theme.margin;
+        height: 34 * Theme.u;
+        spacing: 36 * Theme.u;
+        alignment: start;
+        Hint { key: "OK"; text: root.folder ? "Open or play" : "Open"; }
+        if root.folder: Hint { key: "←  →"; text: "Skip a page"; }
+        if !root.home: Hint { key: "Back"; text: "Go back"; }
+        if !root.home: Hint { key: "Home"; text: "Home screen"; }
+        if root.home: Hint { key: "Home"; text: "First tile"; }
+    }
+}

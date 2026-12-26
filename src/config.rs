@@ -422,7 +422,19 @@ mod tests {
             titles(0),
             ["PlayStation 5", "YouTube", "Spotify", "Twitch", "Kick"]
         );
-        assert_eq!(titles(1).last(), Some(&"All apps"));
+        assert_eq!(
+            titles(1),
+            [
+                "YouTube (classic)",
+                "Netflix",
+                "Jellyfin",
+                "HBO Max",
+                "Apple TV",
+                "Prime Video",
+                "Settings",
+                "All apps"
+            ]
+        );
     }
 
     #[test]

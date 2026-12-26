@@ -1,5 +1,6 @@
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod all_apps;
+mod brand;
 mod config;
 #[cfg(all(debug_assertions, not(target_os = "android")))]
 mod demo;

@@ -1,4 +1,4 @@
-//! Debug builds only: fills the UI with the apps and banners of a pretend TV, and can press keys
+//! Debug builds only: fills the UI with the apps of a pretend TV, and can press keys
 //! and save screenshots by itself. See `demo/README.md`.
 
 use std::collections::{HashMap, VecDeque};
@@ -8,9 +8,11 @@ use std::time::Duration;
 use slint::{ComponentHandle, Image, Timer};
 
 use crate::all_apps;
+use crate::brand;
 use crate::config::Tile;
 use crate::input::Action;
-use crate::ui::{self, Shell, with_shell};
+use crate::library;
+use crate::ui::{self, Glyph, Shell, with_shell};
 
 #[derive(Default)]
 pub struct Demo {
@@ -20,7 +22,9 @@ pub struct Demo {
 impl Demo {
     pub fn picture(&self, tile: &Tile) -> Image {
         match tile {
-            Tile::App { package, .. } => self.installed.get(package).cloned().unwrap_or_default(),
+            Tile::App { package, .. } if brand::of(tile).glyph == Glyph::Letter => {
+                self.installed.get(package).cloned().unwrap_or_default()
+            }
             _ => Image::default(),
         }
     }
@@ -40,16 +44,20 @@ pub fn start(shell: &mut Shell) {
     let list = std::fs::read_to_string(dir.join("apps.txt")).expect("apps.txt in the demo folder");
     let mut apps = Vec::new();
     for (package, title) in list.lines().filter_map(|line| line.split_once('\t')) {
-        let picture = Image::load_from_path(&dir.join(format!("{package}.png")));
-        shell
-            .demo
-            .installed
-            .insert(package.into(), picture.unwrap_or_default());
+        // Those with a glyph need no icon.
+        let file = dir.join(format!("{package}.png"));
+        let picture = file
+            .exists()
+            .then(|| Image::load_from_path(&file).ok().map(gray))
+            .flatten();
+        let installed = &mut shell.demo.installed;
+        installed.insert(package.into(), picture.unwrap_or_default());
         apps.push(Tile::App {
             title: title.into(),
             package: package.into(),
         });
     }
+    apps.sort_by(|a, b| library::natural_cmp(a.title(), b.title()));
     shell
         .nav
         .set_apps(all_apps::grid(&apps, shell.nav.sections()));
@@ -58,6 +66,14 @@ pub fn start(shell: &mut Shell) {
         let steps = script.split_whitespace().map(str::to_owned).collect();
         Timer::single_shot(Duration::from_millis(100), move || step(steps));
     }
+}
+
+fn gray(picture: Image) -> Image {
+    let Some(mut pixels) = picture.to_rgba8_premultiplied() else {
+        return picture;
+    };
+    brand::remove_colour(pixels.make_mut_bytes());
+    Image::from_rgba8_premultiplied(pixels)
 }
 
 /// `right`, `ok` and so on press a key, a number waits that many milliseconds, `notice` shows a

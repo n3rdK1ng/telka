@@ -1,6 +1,6 @@
-"""Draws the banners and icons of the pretend TV into this folder: uv run --with pillow demo/art.py
+"""Draws the icons of the pretend TV into this folder: uv run --with pillow demo/art.py
 
-They are plain coloured cards with the app's name, not the apps' own art.
+They are plain coloured squares with a letter, not the apps' own art.
 """
 from pathlib import Path
 
@@ -9,55 +9,46 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).parent
 FONT = str(HERE.parent / "ui/fonts/Geist.ttf")
 
-# Package, title, background, ink. A background of None makes a square icon of the given ink.
+# Package, title, and colours of the icon. Apps without colours have a glyph in the interface.
 APPS = [
-    ("org.smarttube.stable", "SmartTube", "#c4182a", "#ffffff"),
-    ("com.spotify.tv.android", "Spotify", "#1db954", "#08130c"),
-    ("com.fgl27.twitch", "SmartTV Twitch", "#6d3ddb", "#ffffff"),
-    ("com.kick.mobile", "Kick", None, "#53fc18"),
-    ("com.netflix.ninja", "Netflix", "#0b0b0c", "#e50914"),
-    ("org.jellyfin.androidtv", "Jellyfin", "#10152c", "#8fb4ff"),
-    ("com.wbd.stream", "HBO Max", "#0a1440", "#ffffff"),
-    ("com.apple.atve.androidtv.appletv", "Apple TV", "#1c1c1e", "#ffffff"),
-    ("com.google.android.youtube.tv", "YouTube", "#f4f4f5", "#18181b"),
-    ("tv.twitch.android.app", "Twitch", "#9146ff", "#ffffff"),
-    ("org.videolan.vlc", "VLC", "#f07c00", "#ffffff"),
-    ("org.xbmc.kodi", "Kodi", "#1577a8", "#ffffff"),
-    ("cz.ceskatelevize.ivysilani", "iVysílání", "#14305f", "#ffffff"),
-    ("cz.voyo", "Voyo", "#1d1046", "#ff5fa2"),
-    ("cz.o2.tv", "O2 TV", "#0a1e8c", "#ffffff"),
-    ("com.plexapp.android", "Plex", "#1f2326", "#e5a00d"),
-    ("com.google.android.videos", "Google TV", "#e8eaed", "#202124"),
-    ("com.android.vending", "Play Store", "#0f5132", "#ffffff"),
-    ("com.google.android.play.games", "Play Games", "#1b4d3e", "#a7f3d0"),
-    ("com.smartdevice.livetv", "Live TV", None, "#38bdf8"),
-    ("com.smartdevice.media", "Přehrávač médií z úložiště USB", None, "#f59e0b"),
-    ("org.mozilla.tv.firefox", "Firefox", None, "#ff7139"),
-    ("com.f1.tv", "F1 TV", "#a30500", "#ffffff"),
-    ("com.maker.disclaimer", "Disclaimer", None, "#888888"),
-    ("com.maker.tvcustomizer", "Customizer", None, "#888888"),
+    ("org.smarttube.stable", "SmartTube", None),
+    ("com.spotify.tv.android", "Spotify", None),
+    ("com.fgl27.twitch", "SmartTV Twitch", None),
+    ("com.kick.mobile", "Kick", None),
+    ("com.netflix.ninja", "Netflix", None),
+    ("org.jellyfin.androidtv", "Jellyfin", None),
+    ("com.wbd.stream", "HBO Max", None),
+    ("com.apple.atve.androidtv.appletv", "Apple TV", None),
+    ("com.google.android.youtube.tv", "YouTube", None),
+    ("tv.twitch.android.app", "Twitch", None),
+    ("org.videolan.vlc", "VLC", ("#f07c00", "#ffffff")),
+    ("org.xbmc.kodi", "Kodi", ("#1577a8", "#ffffff")),
+    ("cz.ceskatelevize.ivysilani", "iVysílání", ("#14305f", "#ffffff")),
+    ("cz.voyo", "Voyo", ("#1d1046", "#ff5fa2")),
+    ("cz.o2.tv", "O2 TV", ("#0a1e8c", "#ffffff")),
+    ("com.plexapp.android", "Plex", ("#1f2326", "#e5a00d")),
+    ("com.google.android.videos", "Google TV", ("#e8eaed", "#202124")),
+    ("com.android.vending", "Play Store", ("#0f5132", "#ffffff")),
+    ("com.google.android.play.games", "Play Games", ("#1b4d3e", "#a7f3d0")),
+    ("com.smartdevice.livetv", "Live TV", ("#38bdf8", "#09090b")),
+    ("com.smartdevice.media", "Přehrávač médií z úložiště USB", ("#f59e0b", "#09090b")),
+    ("org.mozilla.tv.firefox", "Firefox", ("#ff7139", "#09090b")),
+    ("com.f1.tv", "F1 TV", ("#a30500", "#ffffff")),
+    ("com.mstar.netflixobserver", "Netflix Observer", ("#888888", "#09090b")),
+    ("com.maker.disclaimer", "Disclaimer", ("#888888", "#09090b")),
+    ("com.maker.tvcustomizer", "Customizer", ("#888888", "#09090b")),
 ]
-SCALE = 4
+SIZE, SCALE = 96, 4
 
-
-def rounded(size, radius, fill):
-    card = Image.new("RGBA", (size[0] * SCALE, size[1] * SCALE), (0, 0, 0, 0))
-    box = (0, 0, card.width - 1, card.height - 1)
-    ImageDraw.Draw(card).rounded_rectangle(box, radius * SCALE, fill)
-    return card
-
-
-for package, title, background, ink in APPS:
-    size = (320, 180) if background else (96, 96)
-    card = rounded(size, 12 if background else 22, background or ink)
+for package, title, colours in APPS:
+    if not colours:
+        continue
+    card = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE), (0, 0, 0, 0))
     draw = ImageDraw.Draw(card)
-    text = title if background else title[0]
-    font = ImageFont.truetype(FONT, 46 * SCALE if background else 56 * SCALE)
+    box = (0, 0, card.width - 1, card.height - 1)
+    draw.rounded_rectangle(box, 22 * SCALE, colours[0])
+    font = ImageFont.truetype(FONT, 56 * SCALE)
     font.set_variation_by_axes([700])
-    while draw.textlength(text, font) > card.width * 0.82:
-        font = font.font_variant(size=font.size - SCALE)
-        font.set_variation_by_axes([700])
-    centre = (card.width / 2, card.height / 2)
-    draw.text(centre, text, ink if background else "#09090b", font, "mm")
-    card.resize(size, Image.LANCZOS).save(HERE / f"{package}.png", optimize=True)
+    draw.text((card.width / 2, card.height / 2), title[0], colours[1], font, "mm")
+    card.resize((SIZE, SIZE), Image.LANCZOS).save(HERE / f"{package}.png", optimize=True)
 (HERE / "apps.txt").write_text("".join(f"{app[0]}\t{app[1]}\n" for app in APPS))

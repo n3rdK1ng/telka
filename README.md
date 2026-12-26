@@ -51,7 +51,7 @@ for testing.
 command = "mpv"
 args = ["--hwdec=auto"]
 
-[[section]]              # one row; the first one has large tiles and shows no name
+[[section]]              # the first one has large tiles, the others small ones
 name = "Apps"
 
 [[section.tile]]
@@ -102,21 +102,21 @@ Both commands must be repeated after a reboot.
 
 ## Android TV
 
-hearth can replace the home screen of an Android TV. The first row holds up to five large tiles
-without scrolling, the rows below up to seven small ones. Apps show their banner or icon.
-"All apps" opens a grid of the other installed apps, without entries such as setup wizards and
-disclaimers that TV makers list as apps ([`src/all_apps.rs`](src/all_apps.rs)).
+hearth can replace the home screen of an Android TV. The first section shows five large tiles per
+line, the others four small ones. Well-known apps have a glyph; any other gets its first letter,
+or its icon in gray in the grid behind "All apps". That grid holds the installed apps that are not
+on the home screen, without entries such as setup wizards and disclaimers that TV makers list as
+apps ([`src/all_apps.rs`](src/all_apps.rs)).
 
 | | |
 | --- | --- |
-| ![Home, first tile focused](docs/tv-home.png) | ![Home, a small tile focused](docs/tv-more.png) |
+| ![Home, a large tile focused](docs/tv-home.png) | ![Home, a small tile focused](docs/tv-more.png) |
 | ![All apps](docs/tv-apps.png) | ![Folder browser](docs/tv-folder.png) |
 
-These are from a desktop with [made-up banners](demo/README.md).
+These are from a desktop with a [pretend TV](demo/README.md).
 
-**Tested only on arm64 phone emulators (Android 10 and 14) at 1080p, never on a TV. The 32-bit ARM
-build has been linked but never run. Switching to an input has not been tried, because the emulators
-have none.**
+**An earlier version ran on one TV with Android 10 and a 32-bit system, input switching included.
+Otherwise it was tested on arm64 phone emulators.**
 
 ### Build
 
@@ -142,15 +142,22 @@ update only if it is signed with the same key.
 
 ```sh
 adb -s $TV install -r target/android/apk/hearth.apk
-adb -s $TV shell cmd package set-home-activity dev.hearth/.HearthActivity
+adb -s $TV shell am start -n dev.hearth/.HearthActivity
 ```
 
-Press Home. If the stock launcher still appears, disable it, but only after hearth has started
-once and its Settings tile works. **Not tested; package names can differ between TVs.**
+Then check that its Settings tile works, and disable the stock launcher so that the Home button
+opens hearth:
 
 ```sh
 adb -s $TV shell pm disable-user --user 0 com.google.android.tvlauncher        # Android TV
 adb -s $TV shell pm disable-user --user 0 com.google.android.apps.tv.launcherx # Google TV
+```
+
+`cmd package set-home-activity` is not enough: on the TV above it reports success, yet the stock
+launcher stays. The launcher's package can differ; this prints the current one:
+
+```sh
+adb -s $TV shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
 ```
 
 To recover, enable it again. adb works without any launcher, so leave USB or network debugging on.
@@ -294,13 +301,15 @@ inputs a TV reports whenever the page asks for them.
 - Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
   one.
 - A changed icon appears after hearth restarts.
+- Opening a console's input may not wake the console from standby.
 - Slint has only its Skia renderer on Android, which is most of the APK's size.
 
 ## Known limits
 
 - The interface is in English, the date included.
 - Under KMS, holding a button does not repeat, because Slint's libinput backend does not repeat keys.
-- The font is Geist under the [SIL Open Font License](ui/fonts/OFL.txt), cut down to Latin letters
-  (50 KB). Other scripts fall back to a system font.
+- The fonts are Geist and Geist Mono under the [SIL Open Font License](ui/fonts/OFL.txt), cut down
+  to Latin letters (65 KB). Other scripts fall back to a system font. The brands' marks come from
+  [Simple Icons](https://simpleicons.org) (CC0); the trademarks belong to their owners.
 - Slint is licensed under GPLv3, a royalty-free license or a commercial one. Check that before
   distributing binaries.

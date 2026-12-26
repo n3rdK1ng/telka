@@ -9,8 +9,8 @@ args = []
 
 # A leading ~ means the home directory in paths, commands and arguments.
 
-# Each [[section]] is one row on the home screen, in this order. The first has large tiles, the
-# others smaller ones below their name.
+# Each [[section]] is a table on the home screen, in this order. The first has large tiles, the
+# others small ones.
 [[section]]
 name = "Apps"
 

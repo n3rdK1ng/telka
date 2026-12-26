@@ -13,7 +13,7 @@ export component Message inherits Rectangle {
         y: (parent.height - self.height) / 2 + (1 - root.shown) * 16 * Theme.u;
         width: 960 * Theme.u;
         height: message.preferred-height + (root.busy ? 112 : 232) * Theme.u;
-        border-radius: 16 * Theme.u;
+        border-radius: 12 * Theme.u;
         border-width: 1 * Theme.u;
         border-color: Theme.line;
         background: Theme.surface;
@@ -33,7 +33,7 @@ export component Message inherits Rectangle {
             width: parent.width - self.x - 56 * Theme.u;
             text: root.text;
             color: Theme.text;
-            font-size: 36 * Theme.u;
+            font-size: 32 * Theme.u;
             font-weight: 500;
             wrap: word-wrap;
         }
@@ -42,7 +42,7 @@ export component Message inherits Rectangle {
             y: parent.height - self.height - 48 * Theme.u;
             width: 160 * Theme.u;
             height: 72 * Theme.u;
-            border-radius: 12 * Theme.u;
+            border-radius: 8 * Theme.u;
             background: Theme.ember;
             Text {
                 text: "OK";

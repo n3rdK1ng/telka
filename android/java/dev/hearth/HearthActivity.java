@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Path;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -150,45 +149,29 @@ public final class HearthActivity extends NativeActivity {
         }
     }
 
-    /**
-     * The app's banner (bannerWidth x bannerHeight) or, without one, its icon (iconSize squared) as
-     * premultiplied RGBA. The corners are cut here once, because clipping every frame is slow;
-     * the UI draws its border with the same radius.
-     */
-    byte[] picture(String name, int bannerWidth, int bannerHeight, int iconSize) {
+    /** The app's icon as premultiplied RGBA. Apps made only for TV may have just a banner. */
+    byte[] icon(String name, int size) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
         PackageManager packages = getPackageManager();
         try {
-            Intent intent = launchIntent(name);
-            Drawable banner = intent == null ? null : packages.getActivityBanner(intent);
-            if (banner == null) {
-                banner = packages.getApplicationBanner(name);
-            }
-            return banner != null
-                    ? render(banner, bannerWidth, bannerHeight, bannerWidth * 3 / 80)
-                    : render(packages.getApplicationIcon(name), iconSize, iconSize, 0);
+            Drawable banner = packages.getApplicationInfo(name, 0).icon == 0
+                    ? packages.getApplicationBanner(name)
+                    : null;
+            Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Drawable picture = banner == null ? packages.getApplicationIcon(name) : banner;
+            int height = banner == null ? size : size * 9 / 16;
+            picture.setBounds(0, (size - height) / 2, size, (size + height) / 2);
+            picture.draw(new Canvas(bitmap));
+            ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
+            bitmap.copyPixelsToBuffer(pixels);
+            bitmap.recycle();
+            return pixels.array();
         } catch (PackageManager.NameNotFoundException e) {
             return new byte[0];
         }
     }
 
-    private static byte[] render(Drawable drawable, int width, int height, int radius) {
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        if (radius > 0) {
-            Path corners = new Path();
-            corners.addRoundRect(0, 0, width, height, radius, radius, Path.Direction.CW);
-            canvas.clipPath(corners);
-        }
-        drawable.setBounds(0, 0, width, height);
-        drawable.draw(canvas);
-        ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
-        bitmap.copyPixelsToBuffer(pixels);
-        bitmap.recycle();
-        return pixels.array();
-    }
-
-    /** Unmaps the APKs that labels and pictures were read from: tens of megabytes. */
+    /** Unmaps the APKs that labels and icons were read from: tens of megabytes. */
     void releaseApks() {
         Runtime.getRuntime().gc();
     }

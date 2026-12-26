@@ -7,7 +7,7 @@ mkdir -p /tmp/hearth-demo/hearth && cp config.tv.toml /tmp/hearth-demo/hearth/co
 XDG_CONFIG_HOME=/tmp/hearth-demo HEARTH_DEMO=demo cargo run
 ```
 
-`apps.txt` lists the installed apps and the PNG files are their banners or icons, drawn by
+`apps.txt` lists the installed apps and the PNG files are their icons, drawn by
 `art.py`. They are not the apps' own art.
 
 `HEARTH_DEMO_KEYS` presses keys by itself and takes screenshots, for example

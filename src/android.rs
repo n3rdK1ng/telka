@@ -14,16 +14,16 @@ use slint::android::android_activity::{MainEvent, PollEvent};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::all_apps;
+use crate::brand;
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
 use crate::nav::{Job, Nav, Screen, Snapshot};
 use crate::tv_input::{self, Input};
-use crate::ui::{self, Shell, in_background, with_shell};
+use crate::ui::{self, Glyph, Shell, in_background, with_shell};
 
-/// The size in which apps supply banners for 1080p. Larger ones would only cost memory.
-const BANNER: (u32, u32) = (320, 180);
-const ICON: u32 = 96;
+/// Twice the size on screen would only cost memory.
+const ICON: u32 = 48;
 
 /// `~` in a library path.
 const HOME: &str = "/storage/emulated/0";
@@ -34,7 +34,7 @@ bind_java_type! {
         fn apps() -> JString,
         fn launch(package: JString) -> JString,
         fn play(path: JString) -> JString,
-        fn picture(package: JString, banner_width: jint, banner_height: jint, icon_size: jint) -> jbyte[],
+        fn icon(package: JString, size: jint) -> jbyte[],
         fn release_apks(),
         fn storage_allowed() -> jboolean,
         fn inputs() -> JString,
@@ -126,7 +126,7 @@ impl State {
     }
 }
 
-/// The installed apps and the pictures of all app tiles.
+/// The installed apps, and the icons of those in the grid that have no glyph.
 #[derive(Default)]
 pub struct Apps {
     configured: Vec<Section>,
@@ -176,7 +176,9 @@ impl Apps {
 
     pub fn picture(&self, tile: &Tile) -> Image {
         match tile {
-            Tile::App { package, .. } => self.pictures.get(package).cloned().unwrap_or_default(),
+            Tile::App { package, .. } if brand::of(tile).glyph == Glyph::Letter => {
+                self.pictures.get(package).cloned().unwrap_or_default()
+            }
             _ => Image::default(),
         }
     }
@@ -230,17 +232,16 @@ impl Shell {
         }
     }
 
-    /// Fetches missing pictures one after another on a background thread. Those of the grid
-    /// wait until it is open, because they would take most of the memory.
+    /// Fetches the icons of the grid one after another on a background thread. They wait until it
+    /// is open. The home screen has none.
     pub fn load_pictures(&mut self, activity: Activity) {
+        if self.nav.screen() != Screen::Apps {
+            return;
+        }
         let mut wanted = Vec::new();
-        let grid = match self.nav.screen() {
-            Screen::Apps => self.nav.apps(),
-            _ => &[],
-        };
-        let home = self.nav.sections().iter().flat_map(|s| &s.tiles);
-        for tile in home.chain(grid) {
+        for tile in self.nav.apps() {
             if let Tile::App { package, .. } = tile
+                && brand::of(tile).glyph == Glyph::Letter
                 && self.apps.requested.insert(package.clone())
             {
                 wanted.push(package.clone());
@@ -357,19 +358,17 @@ impl Activity {
     }
 
     fn picture(&self, package: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
-        let pixels: Vec<u8> = self
+        let mut pixels: Vec<u8> = self
             .call(|env, activity| {
                 let package = JString::new(env, package)?;
-                let (width, height, icon) = (BANNER.0 as jint, BANNER.1 as jint, ICON as jint);
-                let pixels: JByteArray = activity.picture(env, package, width, height, icon)?;
+                let pixels: JByteArray = activity.icon(env, package, ICON as jint)?;
                 env.convert_byte_array(pixels)
             })
-            .inspect_err(|e| eprintln!("hearth: no picture for {package}: {e}"))
+            .inspect_err(|e| eprintln!("hearth: no icon for {package}: {e}"))
             .ok()?;
-        [BANNER, (ICON, ICON)]
-            .into_iter()
-            .find(|(width, height)| pixels.len() == (width * height * 4) as usize)
-            .map(|(width, height)| SharedPixelBuffer::clone_from_slice(&pixels, width, height))
+        brand::remove_colour(&mut pixels);
+        (pixels.len() == (ICON * ICON * 4) as usize)
+            .then(|| SharedPixelBuffer::clone_from_slice(&pixels, ICON, ICON))
     }
 
     pub fn require_storage(&self) -> Result<(), String> {

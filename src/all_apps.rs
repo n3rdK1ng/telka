@@ -25,6 +25,7 @@ const JUNK: &[&str] = &[
     "com.google.android.tv.remote.service",
     "com.google.android.tvlauncher",
     "com.google.android.tvrecommendations",
+    "com.mstar.netflixobserver",
 ];
 
 /// The same, for a whole part between two dots, because "demo" is also in "demolition".
@@ -71,6 +72,7 @@ mod tests {
             app("Demo", "com.maker.demo"),
             app("Disclaimer", "com.maker.legal"),
             app("Netflix", "com.netflix.ninja"),
+            app("Netflix Observer", "com.mstar.netflixobserver"),
             app("Partner", "com.maker.tvcustomizer"),
             app("Setup", "com.google.android.tungsten.setupwraith"),
             app("VLC", "org.videolan.vlc"),

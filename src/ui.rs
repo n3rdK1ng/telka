@@ -6,18 +6,24 @@ use std::time::Duration;
 #[cfg(not(target_os = "android"))]
 use std::{path::PathBuf, sync::Arc};
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+#[cfg(target_os = "android")]
+use slint::Model;
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 #[cfg(target_os = "android")]
 use crate::android::{Activity as Runner, Apps};
+use crate::brand;
 use crate::config::Tile;
 use crate::input::Action;
 use crate::library;
-use crate::nav::{Effect, GRID_COLUMNS, Job, Level, Listing, Nav, Screen};
+use crate::nav::{Effect, GRID_COLUMNS, Job, Level, Listing, Nav, Screen, section_columns};
 #[cfg(not(target_os = "android"))]
 use crate::{config::Config, handoff::Handoff, launch::Launcher};
 
 slint::include_modules!();
+
+/// Between two sections of the home screen, in pixels at 1080p like everything in `RowData`.
+const SECTION_GAP: f32 = 72.0;
 
 thread_local! {
     /// Lives on the UI thread; workers reach it through `slint::invoke_from_event_loop`.
@@ -165,66 +171,86 @@ impl Shell {
             #[cfg(all(debug_assertions, not(target_os = "android")))]
             demo: Default::default(),
         };
-        shell.window.set_app_columns(index(GRID_COLUMNS));
         shell.show_rows();
         Ok(shell)
     }
 
     /// Copies the rows into the window, after they changed.
     pub fn show_rows(&self) {
-        let rows = self.nav.sections().iter().map(|section| {
-            let tiles = section.tiles.iter().map(|tile| self.tile_data(tile));
-            RowData {
-                title: section.name.as_str().into(),
-                tiles: ModelRc::new(tiles.collect::<VecModel<_>>()),
-            }
-        });
+        let mut top = 0.0;
+        let mut rows = Vec::new();
+        for (index, section) in self.nav.sections().iter().enumerate() {
+            let row = self.row_data(
+                &section.name,
+                &section.tiles,
+                section_columns(index),
+                top,
+                index == 0,
+            );
+            let lines = section.tiles.len().div_ceil(section_columns(index));
+            top += row.label_height + row.cell_height * lines as f32 + SECTION_GAP;
+            rows.push(row);
+        }
+        self.window.set_rows(ModelRc::new(VecModel::from(rows)));
+        let apps = self.row_data("", self.nav.apps(), GRID_COLUMNS, 0.0, false);
         self.window
-            .set_rows(ModelRc::new(rows.collect::<VecModel<_>>()));
-        let apps = self.nav.apps().iter().map(|tile| self.tile_data(tile));
-        self.window
-            .set_apps(ModelRc::new(apps.collect::<VecModel<_>>()));
+            .set_apps(ModelRc::new(VecModel::from(vec![apps])));
+    }
+
+    fn row_data(
+        &self,
+        title: &str,
+        tiles: &[Tile],
+        columns: usize,
+        top: f32,
+        large: bool,
+    ) -> RowData {
+        let tiles = tiles.iter().map(|tile| self.tile_data(tile));
+        RowData {
+            title: title.into(),
+            tiles: ModelRc::new(tiles.collect::<VecModel<_>>()),
+            columns: index(columns),
+            top,
+            label_height: if title.is_empty() { 0.0 } else { 56.0 },
+            cell_height: if large { 264.0 } else { 99.0 },
+            large,
+        }
     }
 
     fn tile_data(&self, tile: &Tile) -> TileData {
         #[cfg(target_os = "android")]
-        let (picture, missing) = (self.apps.picture(tile), self.apps.is_missing(tile));
+        let apps = &self.apps;
         #[cfg(all(debug_assertions, not(target_os = "android")))]
-        let (picture, missing) = (self.demo.picture(tile), self.demo.is_missing(tile));
+        let apps = &self.demo;
+        #[cfg(any(debug_assertions, target_os = "android"))]
+        let (picture, missing) = (apps.picture(tile), apps.is_missing(tile));
         #[cfg(not(any(debug_assertions, target_os = "android")))]
         let (picture, missing) = (slint::Image::default(), false);
-        let (glyph, missing) = match tile {
-            Tile::App { .. } if missing => (Glyph::Absent, "Not installed"),
-            _ if missing => (glyph(tile), "Not connected"),
-            _ => (glyph(tile), ""),
-        };
+        let brand = brand::of(tile);
         TileData {
             title: tile.title().into(),
+            initial: tile.title().chars().take(1).collect::<String>().into(),
+            detail: match tile {
+                Tile::App { .. } if missing => "Not installed".into(),
+                _ if missing => "Not connected".into(),
+                Tile::Apps { .. } => slint::format!("{}", self.nav.apps().len()),
+                _ => brand.detail.as_str().into(),
+            },
+            glyph: brand.glyph,
             picture,
-            glyph,
-            missing: missing.into(),
+            missing,
         }
     }
 
-    /// Updates the tiles for which `changed` is true and leaves the others on screen alone.
+    /// Updates those tiles of the grid for which `changed` is true.
     #[cfg(target_os = "android")]
     pub fn show_pictures(&self, changed: impl Fn(&Tile) -> bool) {
-        for (section, row) in self
-            .nav
-            .sections()
-            .iter()
-            .zip(self.window.get_rows().iter())
-        {
-            for (column, tile) in section.tiles.iter().enumerate() {
-                if changed(tile) {
-                    row.tiles.set_row_data(column, self.tile_data(tile));
-                }
-            }
-        }
-        let apps = self.window.get_apps();
+        let Some(row) = self.window.get_apps().row_data(0) else {
+            return;
+        };
         for (index, tile) in self.nav.apps().iter().enumerate() {
             if changed(tile) {
-                apps.set_row_data(index, self.tile_data(tile));
+                row.tiles.set_row_data(index, self.tile_data(tile));
             }
         }
     }
@@ -333,17 +359,8 @@ impl Shell {
         window.set_busy(self.busy);
         window.set_notice(self.nav.notice().unwrap_or_default().into());
         window.set_focused_row(index(self.nav.row()));
-        let columns = window.get_focused_columns();
-        if columns.row_count() == self.nav.columns().len() {
-            for (row, &column) in self.nav.columns().iter().enumerate() {
-                if columns.row_data(row) != Some(index(column)) {
-                    columns.set_row_data(row, index(column));
-                }
-            }
-        } else {
-            let columns: Vec<i32> = self.nav.columns().iter().map(|&c| index(c)).collect();
-            window.set_focused_columns(ModelRc::new(VecModel::from(columns)));
-        }
+        let focused = self.nav.columns().get(self.nav.row());
+        window.set_focused_column(index(focused.copied().unwrap_or(0)));
 
         let (before, depth) = (self.shown_depth, self.nav.depth());
         self.shown_depth = depth;
@@ -406,28 +423,7 @@ impl Shell {
 fn show_time(window: &AppWindow) {
     let now = chrono::Local::now();
     window.set_clock(now.format("%H:%M").to_string().into());
-    window.set_date(now.format("%A, %-d %B").to_string().into());
-}
-
-/// What is drawn on a tile without a picture.
-fn glyph(tile: &Tile) -> Glyph {
-    match tile {
-        // The picture is still loading, or there is none.
-        Tile::App { .. } => Glyph::None,
-        Tile::Command { .. } => Glyph::Terminal,
-        Tile::Library { .. } => Glyph::Folder,
-        Tile::Settings { .. } => Glyph::Settings,
-        Tile::Apps { .. } => Glyph::Apps,
-        Tile::Input { title, .. } => {
-            let title = title.to_lowercase();
-            let consoles = ["playstation", "ps4", "ps5", "xbox", "nintendo", "switch"];
-            if consoles.iter().any(|console| title.contains(console)) {
-                Glyph::Controller
-            } else {
-                Glyph::Screen
-            }
-        }
-    }
+    window.set_date(now.format("%a %-d %B").to_string().into());
 }
 
 /// Slint integers are 32-bit.
@@ -516,11 +512,19 @@ mod tests {
         show_headless(&titles.iter().map(String::as_str).collect::<Vec<_>>());
         assert!(run_for(100), "the tiles appear one after another");
         assert!(!run_for(1500));
-        for held in 1..=30 {
-            press(Action::Right);
-            assert_eq!(column(), held);
+        // Along every line of five and down to the next, as fast as a held key repeats.
+        for line in 0..7 {
+            let (action, sign) = [(Action::Right, 1), (Action::Left, -1)][line % 2];
+            for _ in 0..4 {
+                let before = column();
+                press(action);
+                assert_eq!(column() as isize, before as isize + sign);
+                run_for(33);
+            }
+            press(Action::Down);
             run_for(33);
         }
+        assert_eq!(column(), 39);
         assert!(!run_for(220), "everything settles after the last key");
 
         // The same for changing the view, also when going back at once.

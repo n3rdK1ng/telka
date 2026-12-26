@@ -1,6 +1,7 @@
 import { Theme } from "theme.slint";
 import { Glyph } from "glyph.slint";
-import { Home, AppGrid, RowData, TileData } from "home.slint";
+import { Surface, RowData, TileData } from "surface.slint";
+import { Header, Footer } from "chrome.slint";
 import { Browser, EntryData } from "browser.slint";
 import { Message } from "message.slint";
 
@@ -12,12 +13,12 @@ export component AppWindow inherits Window {
     in property <View> view;
 
     in property <[RowData]> rows;
-    in property <[int]> focused-columns;
+    in property <int> focused-column;
     in property <int> focused-row;
 
-    in property <[TileData]> apps;
+    // The grid of all apps, as a single row.
+    in property <[RowData]> apps;
     in property <int> focused-app;
-    in property <int> app-columns;
 
     in property <string> folder-title;
     in property <string> folder-status;
@@ -56,7 +57,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Acknowledges OK on the focused tile.
+    // Acknowledges OK: the highlight shrinks for a moment.
     property <bool> pressed;
     public function press() { pressed = true; }
     Timer {
@@ -82,7 +83,7 @@ export component AppWindow inherits Window {
     // Call before the switch when opening something, so that it comes out of the focused tile,
     // and after it when going back, so that the view settles away from there.
     public function move(opening: bool) {
-        aim(opening ? 0.05 : -0.05);
+        aim(opening ? 0.03 : -0.03);
         // Restarts the timer.
         moving = false;
         moved-at = animation-tick();
@@ -113,54 +114,58 @@ export component AppWindow inherits Window {
         }
     }
 
-    Rectangle {
+    body := Rectangle {
         x: (1 - root.settled) * root.from-x;
         y: (1 - root.settled) * root.from-y;
         width: root.width;
         height: root.height;
+        property <length> top: 136 * Theme.u;
+        // Leaves the footer free.
+        property <length> bottom: root.height - 122 * Theme.u;
 
-        home := Home {
+        home := Surface {
             visible: root.view == View.home;
+            y: body.top;
+            height: body.bottom - self.y;
+            inset: 76 * Theme.u;
             rows: root.rows;
-            focused-columns: root.focused-columns;
             focused-row: root.focused-row;
+            focused-column: root.focused-column;
             pressed: root.pressed;
-            clock: root.clock;
-            date: root.date;
+            snap: root.moving;
             age: !root.starting ? 10s : root.started ? animation-tick() - root.started-at : 0ms;
         }
 
-        if root.view != View.home: Text {
-            x: Theme.margin;
-            y: 64 * Theme.u;
-            width: root.width - 2 * Theme.margin - 200 * Theme.u;
-            text: root.view == View.apps ? "All apps" : root.folder-title;
-            color: Theme.text;
-            font-size: 56 * Theme.u;
-            font-weight: 600;
-            letter-spacing: -1.5 * Theme.u;
-            overflow: elide;
-        }
-
-        grid := AppGrid {
+        grid := Surface {
             visible: root.view == View.apps;
-            y: 160 * Theme.u;
-            height: root.height - self.y;
-            tiles: root.apps;
-            focused-tile: root.focused-app;
-            columns: root.app-columns;
+            y: body.top;
+            height: body.bottom - self.y;
+            inset: 24 * Theme.u;
+            rows: root.apps;
+            focused-column: root.focused-app;
             pressed: root.pressed;
+            snap: root.moving;
+        }
+        if root.view == View.apps && root.apps.length > 0 && root.apps[0].tiles.length == 0: Text {
+            x: Theme.margin;
+            y: body.top + 24 * Theme.u;
+            text: "Every installed app is already on the home screen.";
+            color: Theme.text;
+            font-size: 34 * Theme.u;
+            font-weight: 500;
         }
 
         browser := Browser {
             visible: root.view == View.folder;
-            y: 176 * Theme.u;
-            height: 846 * Theme.u;
+            y: body.top + 24 * Theme.u;
+            height: 793 * Theme.u;
             entries: root.entries;
             focused-entry: root.focused-entry;
             status: root.folder-status;
             loading: root.folder-loading;
             hint: root.folder-hint;
+            pressed: root.pressed;
+            snap: root.moving;
         }
     }
 
@@ -170,13 +175,19 @@ export component AppWindow inherits Window {
         background: Theme.background.with-alpha(0.7 * (1 - root.settled));
     }
 
-    if root.view != View.home: Text {
-        x: root.width - Theme.margin - self.width;
-        y: 78 * Theme.u;
-        text: root.clock;
-        color: Theme.muted;
-        font-size: 36 * Theme.u;
-        font-weight: 500;
+    // These stay in place while the views change between them.
+    Header {
+        y: 60 * Theme.u;
+        height: 48 * Theme.u;
+        title: root.view == View.home ? "" : root.view == View.apps ? "All apps" : root.folder-title;
+        clock: root.clock;
+        date: root.date;
+    }
+    Footer {
+        y: root.height - Theme.safe-bottom - 34 * Theme.u;
+        height: 34 * Theme.u;
+        home: root.view == View.home;
+        folder: root.view == View.folder;
     }
 
     if root.busy || root.notice != "": Message {

@@ -21,5 +21,6 @@ com.smartdevice.livetv	Live TV
 com.smartdevice.media	Přehrávač médií z úložiště USB
 org.mozilla.tv.firefox	Firefox
 com.f1.tv	F1 TV
+com.mstar.netflixobserver	Netflix Observer
 com.maker.disclaimer	Disclaimer
 com.maker.tvcustomizer	Customizer

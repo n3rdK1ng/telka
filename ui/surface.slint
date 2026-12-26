@@ -1,0 +1,278 @@
+import { Theme } from "theme.slint";
+import { Glyph, Icon } from "glyph.slint";
+
+export struct TileData {
+    title: string,
+    // Drawn when there is neither glyph nor picture.
+    initial: string,
+    // The quiet second line.
+    detail: string,
+    glyph: Glyph,
+    // A small gray icon, for apps without a glyph. May be empty.
+    picture: image,
+    // Cannot be opened; `detail` says why.
+    missing: bool,
+}
+
+// A label and below it a table of cells. Positions and sizes are in Theme.u.
+export struct RowData {
+    title: string,
+    tiles: [TileData],
+    columns: int,
+    top: float,
+    label-height: float,
+    cell-height: float,
+    // Cells with a second line below a big glyph, instead of one line.
+    large: bool,
+}
+
+component Cell inherits Rectangle {
+    in property <TileData> data;
+    in property <bool> large;
+    // On the white highlight.
+    in property <bool> inverted;
+    property <color> ink: inverted ? Theme.on-inverse : data.missing ? Theme.faint : Theme.text;
+    property <color> quiet: inverted ? Theme.on-inverse-muted : data.missing ? Theme.faint : Theme.muted;
+    property <length> pad: (large ? 32 : 28) * Theme.u;
+    property <length> glyph-size: (large ? 52 : 34) * Theme.u;
+
+    if root.data.picture.width > 0: Image {
+        x: root.pad;
+        y: root.large ? root.pad : (root.height - self.height) / 2;
+        width: root.glyph-size;
+        height: self.width;
+        source: root.data.picture;
+    }
+    if root.data.picture.width == 0 && root.data.glyph == Glyph.letter: Rectangle {
+        x: root.pad;
+        y: root.large ? root.pad : (root.height - self.height) / 2;
+        width: root.glyph-size;
+        height: self.width;
+        border-radius: self.width * 0.22;
+        border-width: 1.5 * Theme.u;
+        border-color: root.quiet;
+        Text {
+            text: root.data.initial;
+            color: root.quiet;
+            font-size: parent.width * 0.56;
+            font-weight: 600;
+        }
+    }
+    if root.data.picture.width == 0 && root.data.glyph != Glyph.letter: Icon {
+        x: root.pad;
+        y: root.large ? root.pad : (root.height - self.height) / 2;
+        width: root.glyph-size;
+        height: self.width;
+        glyph: root.data.glyph;
+        ink: root.data.missing ? root.quiet : root.ink;
+    }
+
+    if root.large: Text {
+        x: root.pad;
+        y: root.height - root.pad - 82 * Theme.u;
+        width: root.width - 2 * root.pad;
+        text: root.data.title;
+        color: root.ink;
+        font-size: 34 * Theme.u;
+        font-weight: 600;
+        letter-spacing: -0.6 * Theme.u;
+        overflow: elide;
+    }
+    if root.large: Text {
+        x: root.pad;
+        y: root.height - root.pad - 32 * Theme.u;
+        width: root.width - 2 * root.pad;
+        text: root.data.detail;
+        color: root.quiet;
+        font-size: 24 * Theme.u;
+        overflow: elide;
+    }
+    if !root.large: HorizontalLayout {
+        x: 0px;
+        width: root.width;
+        height: root.height;
+        padding-left: root.pad + root.glyph-size + 22 * Theme.u;
+        padding-right: root.pad;
+        spacing: 16 * Theme.u;
+        Text {
+            text: root.data.title;
+            color: root.ink;
+            font-size: 28 * Theme.u;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.data.missing || root.data.glyph == Glyph.apps: Text {
+            text: root.data.detail;
+            color: root.quiet;
+            font-size: 22 * Theme.u;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+}
+
+component Cells inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <bool> inverted;
+    in property <duration> age;
+    for row[section] in root.rows: Rectangle {
+        property <length> cell-width: root.width / row.columns;
+        x: 0px;
+        y: (row.top + row.label-height) * Theme.u;
+        width: root.width;
+        height: 0px;
+        for tile[index] in row.tiles: Cell {
+            property <int> order: mod(index, row.columns) + 2 * section + floor(index / row.columns);
+            property <float> appear: Theme.eased((root.age - self.order * 35ms) / 320ms);
+            x: mod(index, row.columns) * parent.cell-width;
+            y: floor(index / row.columns) * self.height + (1 - self.appear) * 14 * Theme.u;
+            width: parent.cell-width;
+            height: row.cell-height * Theme.u;
+            opacity: self.appear;
+            data: tile;
+            large: row.large;
+            inverted: root.inverted;
+        }
+    }
+}
+
+// Two short lines that cross, as on a cutting mat.
+component Cross inherits Rectangle {
+    width: 25 * Theme.u;
+    height: self.width;
+    Rectangle { width: 1 * Theme.u; background: Theme.muted; }
+    Rectangle { height: 1 * Theme.u; background: Theme.muted; }
+}
+
+component Lines inherits Rectangle {
+    in property <RowData> table;
+    in property <bool> first;
+    property <int> count: ceil(table.tiles.length / table.columns);
+    height: count * table.cell-height * Theme.u;
+
+    // They run on to the edges of the screen, fainter.
+    for edge in [0, 1]: Rectangle {
+        x: -Theme.margin;
+        y: edge * (root.height - self.height);
+        width: root.width + 2 * Theme.margin;
+        height: 1 * Theme.u;
+        background: Theme.line.with-alpha(0.06);
+    }
+    Rectangle {
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+    }
+    for column in root.table.columns - 1: Rectangle {
+        x: (column + 1) * root.width / root.table.columns;
+        width: 1 * Theme.u;
+        background: Theme.line;
+    }
+    for line in max(0, root.count - 1): Rectangle {
+        y: (line + 1) * root.table.cell-height * Theme.u;
+        height: 1 * Theme.u;
+        background: Theme.line;
+    }
+    if root.first: Cross {
+        x: -12 * Theme.u;
+        y: -12 * Theme.u;
+    }
+    if root.first: Cross {
+        x: root.width - 13 * Theme.u;
+        y: root.height - 13 * Theme.u;
+    }
+}
+
+// Tables of cells with one highlight that glides between them. The highlight is a window onto a
+// second copy of the cells in inverted colours, so text changes colour exactly at its edge.
+export component Surface inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <int> focused-row;
+    in property <int> focused-column;
+    in property <bool> pressed;
+    // Move the highlight without gliding.
+    in property <bool> snap;
+    // Since the cells were first shown.
+    in property <duration> age: 10s;
+    // Room above the first label, which is also where the header's edge cuts cells off.
+    in property <length> inset;
+
+    property <RowData> current: rows[focused-row];
+    property <int> columns: max(1, current.columns);
+    property <length> board: root.width - 2 * Theme.margin;
+    property <length> cell-width: board / columns;
+    property <length> cell-height: current.cell-height * Theme.u;
+    property <length> target-x: mod(focused-column, columns) * cell-width;
+    property <length> target-y: (current.top + current.label-height) * Theme.u
+        + floor(focused-column / columns) * cell-height;
+    // Scrolls only as far as the focused cell needs.
+    property <length> target-scroll: max(0px, target-y + cell-height + 1 * Theme.u - (root.height - inset));
+
+    property <duration> glide: snap ? 0ms : Theme.glide;
+    property <length> glide-x: target-x;
+    property <length> glide-y: target-y;
+    property <length> glide-width: cell-width;
+    property <length> glide-height: cell-height;
+    property <length> scroll: target-scroll;
+    property <length> press: pressed ? 6 * Theme.u : 0px;
+    animate glide-x, glide-y, glide-width, glide-height, scroll { duration: root.glide; easing: Theme.ease-out; }
+    animate press { duration: 90ms; easing: Theme.ease-out; }
+
+    // Where the focused cell is, or will be.
+    out property <length> focus-x: Theme.margin + target-x + cell-width / 2;
+    out property <length> focus-y: root.y + inset + target-y - target-scroll + cell-height / 2;
+
+    clip: true;
+
+    content := Rectangle {
+        x: Theme.margin;
+        y: root.inset - root.scroll;
+        width: root.board;
+        height: 0px;
+
+        for row[index] in root.rows: Text {
+            x: 0px;
+            y: row.top * Theme.u;
+            text: row.title.to-uppercase();
+            color: Theme.muted;
+            font-family: Theme.mono;
+            font-size: 22 * Theme.u;
+            letter-spacing: 2.2 * Theme.u;
+            opacity: Theme.eased((root.age - index * 70ms) / 320ms);
+        }
+        for row[index] in root.rows: Lines {
+            x: 0px;
+            y: (row.top + row.label-height) * Theme.u;
+            width: parent.width;
+            table: row;
+            first: index == 0;
+        }
+        Cells {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 0px;
+            rows: root.rows;
+            age: root.age;
+        }
+        if root.rows.length > 0 && root.rows[0].tiles.length > 0: Rectangle {
+            x: root.glide-x + root.press;
+            y: root.glide-y + root.press;
+            width: root.glide-width + 1 * Theme.u - 2 * root.press;
+            height: root.glide-height + 1 * Theme.u - 2 * root.press;
+            background: Theme.inverse;
+            opacity: Theme.eased(root.age / 320ms);
+            clip: true;
+            Cells {
+                x: -parent.x;
+                y: -parent.y;
+                width: root.board;
+                height: 0px;
+                rows: root.rows;
+                inverted: true;
+                age: 10s;
+            }
+        }
+    }
+}

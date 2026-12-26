@@ -3,7 +3,7 @@
 #   adb -s $TV push config.tv.toml /sdcard/Android/data/dev.hearth/files/config.toml
 #   adb -s $TV shell am force-stop dev.hearth
 
-# The first row has large tiles.
+# The first section has large tiles.
 [[section]]
 name = "Watch"
 
@@ -38,6 +38,12 @@ package = "com.kick.mobile"
 
 [[section]]
 name = "More"
+
+# The stock app, next to SmartTube above.
+[[section.tile]]
+kind = "app"
+title = "YouTube (classic)"
+package = "com.google.android.youtube.tv"
 
 [[section.tile]]
 kind = "app"
