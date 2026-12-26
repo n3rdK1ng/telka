@@ -352,7 +352,13 @@ impl Server {
             ("POST", "/api/apps/hide") => {
                 let Hide { package, hidden } = body(request)?;
                 self.known(&package)?;
-                lock(&self.catalog).set_hidden(&package, hidden);
+                let mut catalog = lock(&self.catalog);
+                if catalog.on_home(&package) {
+                    let error = "The config file puts this app on the home screen.";
+                    return Err(failed(error.into()));
+                }
+                catalog.set_hidden(&package, hidden);
+                drop(catalog);
                 self.changed();
                 done(self.host.catalog_changed())
             }

@@ -433,7 +433,8 @@ function row(app, index, count) {
     item.down = action('chevron', 'Move down', 'down');
     item.pin = action('pin', 'Pin');
     item.hide = make('button', { className: 'button' });
-    item.append(item.up, item.down, item.pin, item.hide);
+    item.home = make('small', {}, 'On the home screen');
+    item.append(item.up, item.down, item.pin, item.hide, item.home);
     rows.set(app.package, item);
   }
   const item = rows.get(app.package);
@@ -441,7 +442,10 @@ function row(app, index, count) {
   item.up.hidden = item.down.hidden = !app.pinned;
   item.up.disabled = index === 0;
   item.down.disabled = index === count - 1;
-  item.pin.hidden = app.hidden;
+  // The config file decides about the home screen.
+  item.home.hidden = !app.home;
+  item.hide.hidden = app.home;
+  item.pin.hidden = app.hidden || app.home;
   item.pin.ariaPressed = String(app.pinned);
   item.hide.textContent = app.hidden ? 'Show' : 'Hide';
   item.up.onclick = () => move(app, -1);

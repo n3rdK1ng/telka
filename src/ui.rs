@@ -175,7 +175,7 @@ impl Shell {
         Ok(shell)
     }
 
-    /// Copies the rows into the window, after they changed.
+    /// Copies the rows and the grid of all apps into the window, after they changed.
     pub fn show_rows(&self) {
         let mut top = 0.0;
         let mut rows = Vec::new();

@@ -10,9 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
@@ -21,8 +19,6 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
-import android.media.tv.TvContract;
-import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.os.Build;
@@ -43,7 +39,6 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -179,85 +174,7 @@ final class Remote {
         }
     }
 
-    // TV inputs
-
-    /** HDMI ports and the devices found on them over CEC, as a JSON array. */
-    String inputs() throws JSONException {
-        JSONArray inputs = new JSONArray();
-        if (tv == null) {
-            Log.i(TAG, "this device has no TV input service");
-            return inputs.toString();
-        }
-        List<TvInputInfo> found = tv.getTvInputList();
-        Log.i(TAG, "the TV reports " + found.size() + " inputs");
-        for (TvInputInfo info : found) {
-            String state = inputState(info.getId());
-            boolean hidden = info.isHidden(context);
-            String label = inputLabel(info);
-            Log.i(TAG, "input " + info.getId() + " label=" + label + " type=" + info.getType()
-                    + " parent=" + info.getParentId() + " passthrough=" + info.isPassthroughInput()
-                    + " hidden=" + hidden + " state=" + state);
-            if (info.isPassthroughInput() && !hidden) {
-                inputs.put(new JSONObject()
-                        .put("id", info.getId())
-                        .put("label", label)
-                        .put("hdmi", info.getType() == TvInputInfo.TYPE_HDMI)
-                        .put("parent", info.getParentId())
-                        .put("state", state));
-            }
-        }
-        return inputs.toString();
-    }
-
-    private String inputLabel(TvInputInfo info) {
-        CharSequence label = null;
-        try {
-            label = info.loadCustomLabel(context);
-        } catch (RuntimeException e) {
-            Log.w(TAG, "no custom label for " + info.getId(), e);
-        }
-        if (label == null || label.length() == 0) {
-            label = info.loadLabel(context);
-        }
-        return label == null || label.length() == 0 ? info.getId() : label.toString();
-    }
-
-    private String inputState(String id) {
-        try {
-            switch (tv.getInputState(id)) {
-                case TvInputManager.INPUT_STATE_CONNECTED: return "connected";
-                case TvInputManager.INPUT_STATE_CONNECTED_STANDBY: return "standby";
-                case TvInputManager.INPUT_STATE_DISCONNECTED: return "disconnected";
-                default: return "unknown";
-            }
-        } catch (RuntimeException e) {
-            return "unknown";
-        }
-    }
-
-    /** Shows an input in the first of the given apps that can, or in the TV's own. */
-    String switchInput(String id, String apps) {
-        if (tv == null || tv.getTvInputList().stream().noneMatch(i -> i.getId().equals(id))) {
-            return "The TV no longer has this input.";
-        }
-        Uri channel = TvContract.buildChannelUriForPassthroughInput(id);
-        Log.i(TAG, "switching to " + channel);
-        PackageManager packages = context.getPackageManager();
-        for (String app : apps.split("\n")) {
-            Intent intent = new Intent(Intent.ACTION_VIEW, channel).setPackage(app);
-            if (!app.isEmpty() && packages.resolveActivity(intent, 0) != null) {
-                return start(intent);
-            }
-        }
-        // Avoids a chooser when several apps qualify: the one in the system image is the TV's own.
-        Intent intent = new Intent(Intent.ACTION_VIEW, channel);
-        for (ResolveInfo app : packages.queryIntentActivities(intent, 0)) {
-            if ((app.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0) {
-                return start(intent.setPackage(app.activityInfo.packageName));
-            }
-        }
-        return start(intent);
-    }
+    // TV inputs. Listing and showing them is in TvInputs.
 
     private final class Inputs extends TvInputManager.TvInputCallback {
         private void update() {

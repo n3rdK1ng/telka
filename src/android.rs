@@ -13,12 +13,13 @@ use slint::android::AndroidApp;
 use slint::android::android_activity::{MainEvent, PollEvent};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::all_apps;
 use crate::brand;
+use crate::catalog::{Catalog, Prefs};
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
 use crate::nav::{Job, Nav, Screen, Snapshot};
+use crate::remote::{self, lock, player};
 use crate::tv_input::{self, Input};
 use crate::ui::{self, Glyph, Shell, in_background, with_shell};
 
@@ -38,7 +39,7 @@ bind_java_type! {
         fn release_apks(),
         fn storage_allowed() -> jboolean,
         fn inputs() -> JString,
-        fn open_input(id: JString) -> JString,
+        fn open_input(id: JString, preferred_app: JString) -> JString,
         fn open_settings() -> JString,
     },
 }
@@ -52,7 +53,6 @@ fn android_main(app: AndroidApp) {
 }
 
 fn run(app: AndroidApp) -> Result<(), String> {
-    let activity = Activity::new(&app).map_err(|e| e.to_string())?;
     let data_dir = app.internal_data_path().ok_or("no data directory")?;
     let state_file = data_dir.join("state.toml");
     let config_file = app
@@ -60,8 +60,11 @@ fn run(app: AndroidApp) -> Result<(), String> {
         .unwrap_or_default()
         .join("config.toml");
 
-    let (config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
+    let (mut config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
+    config.add_system_tiles();
     let port = config.remote.port;
+    let input_app = config.remote.input_app.as_deref();
+    let activity = Activity::new(&app, input_app).map_err(|e| e.to_string())?;
 
     let listener = {
         let activity = activity.clone();
@@ -80,14 +83,18 @@ fn run(app: AndroidApp) -> Result<(), String> {
     };
     slint::android::init_with_event_listener(app, listener).map_err(|e| e.to_string())?;
 
-    let (mut config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
-    let state = State::load(&state_file);
     // The apps of last time are shown at once; `refresh_apps` corrects them.
-    config.add_system_tiles();
+    let state = State::load(&state_file);
+    let prefs = Prefs::load(&data_dir.join("apps.toml"));
+    let catalog = Catalog::new(state.apps, &config.sections, config.hidden.clone(), prefs);
+    let catalog = Arc::new(Mutex::new(catalog));
+    // A video player of hearth's own takes the place of `Unavailable`.
+    let player = Box::new(player::Unavailable);
+    let remote_error = remote::start(&activity, &config, &data_dir, catalog.clone(), player).err();
     let apps = Apps {
         configured: config.sections,
         hide_missing: config.hide_missing,
-        installed: state.apps,
+        catalog,
         inputs: state.inputs,
         ..Apps::default()
     };
@@ -131,8 +138,8 @@ impl State {
 pub struct Apps {
     configured: Vec<Section>,
     hide_missing: bool,
-    /// Empty until they were listed for the first time.
-    installed: Vec<Tile>,
+    /// Shared with the phone remote.
+    catalog: Arc<Mutex<Catalog>>,
     inputs: Vec<Input>,
     /// By package.
     pictures: HashMap<String, Image>,
@@ -154,19 +161,17 @@ impl Apps {
     }
 
     fn grid(&self) -> Vec<Tile> {
-        all_apps::grid(&self.installed, &self.configured)
+        lock(&self.catalog).grid()
     }
 
     /// Whether the TV lacks the app or input. Nothing is missing before the apps are known.
     pub fn is_missing(&self, tile: &Tile) -> bool {
-        if self.installed.is_empty() {
+        let catalog = lock(&self.catalog);
+        if catalog.installed().is_empty() {
             return false;
         }
         match tile {
-            Tile::App { package, .. } => !self
-                .installed
-                .iter()
-                .any(|app| matches!(app, Tile::App { package: p, .. } if p == package)),
+            Tile::App { package, .. } => !catalog.contains(package),
             Tile::Input { title, input, port } => {
                 tv_input::choose(&self.inputs, input.as_deref(), title, *port).is_none()
             }
@@ -190,14 +195,27 @@ fn refresh_apps(activity: &Activity) {
     in_background(
         move || lister.apps().and_then(|apps| Ok((apps, lister.inputs()?))),
         move |shell, found| match found {
-            Ok((apps, inputs)) => {
-                if apps != shell.apps.installed || inputs != shell.apps.inputs {
-                    shell.apps.installed = apps;
+            Ok((apps, mut inputs)) => {
+                for input in &mut inputs {
+                    // Tiles do not show it, so it is no reason to draw them again.
+                    input.state.clear();
+                }
+                let mut catalog = lock(&shell.apps.catalog);
+                let new_apps = apps != catalog.installed();
+                if new_apps {
+                    catalog.set_installed(apps);
+                }
+                drop(catalog);
+                if new_apps {
+                    remote::changed();
+                }
+                if new_apps || inputs != shell.apps.inputs {
                     shell.apps.inputs = inputs;
                     shell.nav.set_sections(shell.apps.sections());
                     shell.nav.set_apps(shell.apps.grid());
                     shell.show_rows();
                 }
+                shell.load_pictures(activity);
             }
             Err(error) => shell
                 .nav
@@ -207,9 +225,10 @@ fn refresh_apps(activity: &Activity) {
 }
 
 impl Shell {
-    /// Rebuilds the rows after the catalog changed.
-    pub fn show_apps(&mut self, activity: Activity) {
-        self.nav.set_sections(self.apps.sections());
+    /// Updates the grid of all apps after the phone hid, showed or pinned one.
+    pub fn catalog_changed(&mut self, activity: Activity) {
+        self.nav.set_apps(self.apps.grid());
+        // The tile that opens the grid shows how many apps it holds.
         self.show_rows();
         self.load_pictures(activity);
     }
@@ -221,7 +240,7 @@ impl Shell {
     fn save(&self, file: &Path) {
         let state = State {
             snapshot: self.nav.snapshot(),
-            apps: self.apps.installed.clone(),
+            apps: lock(&self.apps.catalog).installed().to_vec(),
             inputs: self.apps.inputs.clone(),
         };
         let result = toml::to_string(&state)
@@ -275,20 +294,32 @@ impl Shell {
     }
 }
 
+/// Methods in Java return an empty string or a message for the user.
+fn as_result(message: String) -> Result<(), String> {
+    message.is_empty().then_some(()).ok_or(message)
+}
+
 /// The Java activity. Its methods may be called from any thread.
 #[derive(Clone)]
-pub struct Activity(Arc<Global<HearthActivity<'static>>>);
+pub struct Activity {
+    java: Arc<Global<HearthActivity<'static>>>,
+    /// The package that shows TV inputs, or nothing to let `TvInputs` find it.
+    input_app: Arc<str>,
+}
 
 impl Activity {
     /// Must be called on the thread of `android_main`, where the app's classes can be found.
-    fn new(app: &AndroidApp) -> jni::errors::Result<Self> {
+    fn new(app: &AndroidApp, input_app: Option<&str>) -> jni::errors::Result<Self> {
         // SAFETY: android-activity documents this pointer as a valid `JavaVM`.
         let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
         let raw = app.activity_as_ptr().cast();
         vm.attach_current_thread(|env| {
             // SAFETY: the reference is valid while `app` lives, and is only borrowed here.
             let activity = unsafe { env.as_cast_raw::<Global<HearthActivity>>(&raw)? };
-            Ok(Self(Arc::new(env.new_global_ref(activity.as_ref())?)))
+            Ok(Self {
+                java: Arc::new(env.new_global_ref(activity.as_ref())?),
+                input_app: input_app.unwrap_or_default().into(),
+            })
         })
     }
 
@@ -297,7 +328,7 @@ impl Activity {
         f: impl FnOnce(&mut Env, &HearthActivity) -> jni::errors::Result<T>,
     ) -> Result<T, String> {
         JavaVM::singleton()
-            .and_then(|vm| vm.attach_current_thread(|env| f(env, self.0.as_ref())))
+            .and_then(|vm| vm.attach_current_thread(|env| f(env, self.java.as_ref())))
             .map_err(|e| e.to_string())
     }
 
@@ -318,10 +349,7 @@ impl Activity {
                         "{title} was not found. Check that it is connected and switched on."
                     ));
                 };
-                self.call(|env, activity| {
-                    let id = JString::new(env, &found.id)?;
-                    activity.open_input(env, id)?.try_to_string(env)
-                })?
+                return self.open_input(&found.id);
             }
             Job::Settings { .. } => {
                 self.call(|env, activity| activity.open_settings(env)?.try_to_string(env))?
@@ -331,11 +359,16 @@ impl Activity {
                 activity.play(env, path)?.try_to_string(env)
             })?,
         };
-        if message.is_empty() {
-            Ok(())
-        } else {
-            Err(message)
-        }
+        as_result(message)
+    }
+
+    /// The one way to an input, for its tile and for the phone remote.
+    pub fn open_input(&self, id: &str) -> Result<(), String> {
+        as_result(self.call(|env, activity| {
+            let id = JString::new(env, id)?;
+            let app = JString::new(env, &*self.input_app)?;
+            activity.open_input(env, id, app)?.try_to_string(env)
+        })?)
     }
 
     fn apps(&self) -> Result<Vec<Tile>, String> {
@@ -352,7 +385,7 @@ impl Activity {
         Ok(apps)
     }
 
-    fn inputs(&self) -> Result<Vec<Input>, String> {
+    pub fn inputs(&self) -> Result<Vec<Input>, String> {
         let text = self.call(|env, activity| activity.inputs(env)?.try_to_string(env))?;
         Ok(text.lines().filter_map(Input::parse).collect())
     }

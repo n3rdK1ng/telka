@@ -3,6 +3,15 @@
 #   adb -s $TV push config.tv.toml /sdcard/Android/data/dev.hearth/files/config.toml
 #   adb -s $TV shell am force-stop dev.hearth
 
+# Left out of "All apps". The phone remote can bring it back.
+hidden = ["com.mstar.netflixobserver"]
+
+# The phone remote. These are the defaults; without `input_app`, hearth asks Android which app of
+# the TV shows its inputs.
+[remote]
+enabled = true
+port = 8080
+
 # The first section has large tiles.
 [[section]]
 name = "Watch"

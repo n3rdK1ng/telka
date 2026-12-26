@@ -28,8 +28,6 @@ const YOUTUBE_APPS: &[&str] = &[
     "com.google.android.youtube.tv",
 ];
 const TWITCH_APPS: &[&str] = &["tv.twitch.android.app"];
-/// Apps that show TV inputs. Others are found by asking Android.
-const INPUT_APPS: &[&str] = &["com.smartdevice.livetv"];
 
 bind_java_type! {
     JavaRemote => "dev.hearth.Remote",
@@ -45,8 +43,6 @@ bind_java_type! {
         fn start_blocked() -> JString,
         fn front() -> JString,
         fn open(urls: JString, apps: JString) -> JString,
-        fn inputs() -> JString,
-        fn switch_input(id: JString, apps: JString) -> JString,
         fn art() -> jbyte[],
         fn control(action: JString, position: jlong) -> JString,
         fn change_volume(action: JString) -> JString,
@@ -206,7 +202,7 @@ impl Host for AndroidHost {
         let prefs = lock(&self.catalog).prefs().clone();
         save(&self.apps_file, &prefs)?;
         let activity = self.activity.clone();
-        slint::invoke_from_event_loop(move || with_shell(|shell| shell.show_apps(activity)))
+        slint::invoke_from_event_loop(move || with_shell(|shell| shell.catalog_changed(activity)))
             .map_err(|e| e.to_string())
     }
 
@@ -247,16 +243,17 @@ impl Host for AndroidHost {
     }
 
     fn inputs(&self) -> Result<Value, String> {
-        self.json(|env, remote| remote.inputs(env)?.try_to_string(env))
+        let mut inputs = self.activity.inputs()?;
+        inputs.retain(|input| !input.hidden);
+        serde_json::to_value(inputs).map_err(|e| e.to_string())
     }
 
     fn switch_input(&self, id: &str) -> Result<(), String> {
-        let apps = candidates(self.config.input_app.as_ref(), INPUT_APPS);
-        self.act(|env, remote| {
-            let id = JString::new(env, id)?;
-            let apps = JString::new(env, apps)?;
-            remote.switch_input(env, id, apps)?.try_to_string(env)
-        })
+        self.act(|env, remote| remote.start_blocked(env)?.try_to_string(env))?;
+        if !self.activity.inputs()?.iter().any(|input| input.id == id) {
+            return Err("The TV no longer has this input.".into());
+        }
+        self.activity.open_input(id)
     }
 
     fn state(&self) -> Result<Value, String> {

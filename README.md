@@ -1,8 +1,9 @@
 # hearth
 
 A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
-browse folders of videos. It sends nothing over the network. Written in Rust with [Slint](https://slint.dev);
-videos play in [mpv](https://mpv.io).
+browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled
+from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
+[mpv](https://mpv.io).
 
 ![Home screen](docs/tv-home.png)
 
@@ -106,7 +107,8 @@ hearth can replace the home screen of an Android TV. The first section shows fiv
 line, the others four small ones. Well-known apps have a glyph; any other gets its first letter,
 or its icon in gray in the grid behind "All apps". That grid holds the installed apps that are not
 on the home screen, without entries such as setup wizards and disclaimers that TV makers list as
-apps ([`src/all_apps.rs`](src/all_apps.rs)).
+apps ([`src/catalog.rs`](src/catalog.rs)). The [phone remote](#phone-remote) can hide and pin apps
+there.
 
 | | |
 | --- | --- |
@@ -115,8 +117,8 @@ apps ([`src/all_apps.rs`](src/all_apps.rs)).
 
 These are from a desktop with a [pretend TV](demo/README.md).
 
-**An earlier version ran on one TV with Android 10 and a 32-bit system, input switching included.
-Otherwise it was tested on arm64 phone emulators.**
+**An earlier version ran on one TV with Android 10 and a 32-bit system, input switching included, but
+without the phone remote. Otherwise it was tested on arm64 phone emulators.**
 
 ### Build
 
@@ -211,6 +213,22 @@ path = "~/Movies"        # ~ is /storage/emulated/0; a USB drive is /storage/XXX
 - If a config has no `settings` or `apps` tile, hearth adds it in a last row, so that both can
   always be reached.
 
+These go above the first `[[section]]`:
+
+```toml
+hidden = ["com.example.demo"]   # leaves apps out of "All apps"
+
+[remote]                        # the phone remote; everything is optional
+enabled = true
+port = 8080
+youtube_app = "org.smarttube.stable"
+twitch_app = "tv.twitch.android.app"
+input_app = "com.smartdevice.livetv"   # shows inputs, for tiles too; else the TV's own app does
+```
+
+An app with a tile is on the home screen even if it is in `hidden`, and is not repeated in "All
+apps". What the phone remote hides, shows or pins wins over `hidden`.
+
 Start hearth once, so that its folder exists, then:
 
 ```sh
@@ -218,26 +236,13 @@ adb -s $TV push config.toml /sdcard/Android/data/dev.hearth/files/config.toml
 adb -s $TV shell am force-stop dev.hearth
 ```
 
-```toml
-hidden = ["com.example.demo"]   # leaves apps out of the app row; goes above the first [[section]]
-
-[remote]                        # the phone remote; everything is optional
-enabled = true
-port = 8080
-youtube_app = "org.smarttube.stable"
-twitch_app = "tv.twitch.android.app"
-input_app = "com.smartdevice.livetv"   # shows HDMI inputs
-```
-
-Some system entries that are not really apps are hidden from the start. The phone remote can show
-them again, hide others and choose the order; its choices win over `hidden`.
-
 ### Phone remote
 
 ![Remote](docs/remote.png) ![Apps](docs/remote-apps.png)
 
 hearth serves a web page to phones on the same network: a D-pad for hearth itself, app and HDMI
-input switching, YouTube and Twitch links, volume, and control of whatever is playing. Until the
+input switching, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
+hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`. Open it
 and type the code that appears on the TV. "Add to Home Screen" makes it look like an app.
 
@@ -271,9 +276,9 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `GET /api/events` | The same as server-sent events, whenever it changes |
 | `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home |
 | `POST /api/front` | Brings hearth to the front |
-| `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, including hidden ones; a PNG |
+| `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, with `hidden`, `pinned` and `home`; a PNG |
 | `POST /api/apps/launch` | `{"package"}` |
-| `POST /api/apps/hide` | `{"package", "hidden"}` |
+| `POST /api/apps/hide` | `{"package", "hidden"}`; 409 for an app on the home screen |
 | `POST /api/apps/pin` | `{"pinned": ["package", …]}`, the apps to put first |
 | `GET /api/inputs`, `POST /api/inputs/switch` | HDMI and CEC inputs; `{"id"}` |
 | `POST /api/open` | `{"url"}`, a YouTube or Twitch link |
@@ -284,9 +289,9 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 
 To work on the page without a TV: `cargo test demo -- --ignored --nocapture`.
 
-**Tested on Android 10 phone and Android 14 TV emulators, with SmartTube. HDMI and CEC inputs have never been
-tried, because an emulator has none, nor has the Twitch app.** `adb logcat -s hearth` lists the
-inputs a TV reports whenever the page asks for them.
+**Tested on an Android 10 phone emulator. HDMI and CEC inputs have never been switched from the
+phone, because an emulator has none; it uses the same code as the `input` tile.** `adb logcat -s
+hearth` lists the inputs a TV reports whenever hearth comes to the front.
 
 ### Limits on Android
 
@@ -297,6 +302,7 @@ inputs a TV reports whenever the page asks for them.
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
+- The phone remote cannot move the cursor in other apps or type into them.
 - There is no search and there are no recommendations.
 - Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
   one.

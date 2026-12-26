@@ -130,8 +130,8 @@ public final class HearthActivity extends NativeActivity {
         return TvInputs.list(this);
     }
 
-    String openInput(String id) {
-        return start(TvInputs.viewIntent(this, id), "This TV has no app that can show the input.");
+    String openInput(String id, String preferredApp) {
+        return start(TvInputs.viewIntent(this, id, preferredApp), "This TV has no app that can show the input.");
     }
 
     String openSettings() {

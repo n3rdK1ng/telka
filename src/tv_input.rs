@@ -1,4 +1,4 @@
-//! Finding the TV input that an `input` tile means.
+//! The TV's inputs, and finding the one that an `input` tile means.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,16 +8,29 @@ pub struct Input {
     /// The name of the connected device if the TV knows it through HDMI-CEC, else of the port.
     pub label: String,
     pub hdmi: bool,
+    /// For a CEC device, the ID of the port that it is connected to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// "connected", "standby", "disconnected" or "unknown". Only fresh when just listed.
+    #[serde(default)]
+    pub state: String,
+    /// The TV's own settings hide it. A tile can open it anyway.
+    #[serde(default, skip_serializing)]
+    pub hidden: bool,
 }
 
 impl Input {
-    /// Reads a line of `TvInputs.list`: ID, "hdmi" or nothing, label.
+    /// Reads a line of `TvInputs.list`: ID, "hdmi" or nothing, label, parent, state, "hidden" or
+    /// nothing. The last three are optional.
     pub fn parse(line: &str) -> Option<Self> {
-        let mut parts = line.splitn(3, '\t');
+        let mut parts = line.split('\t');
         Some(Self {
             id: parts.next()?.into(),
             hdmi: parts.next()? == "hdmi",
             label: parts.next()?.trim().into(),
+            parent: parts.next().filter(|id| !id.is_empty()).map(Into::into),
+            state: parts.next().unwrap_or_default().into(),
+            hidden: parts.next() == Some("hidden"),
         })
     }
 
@@ -105,6 +118,21 @@ mod tests {
         assert_eq!(chosen(&inputs, Some(&id), "PlayStation 5", None), "");
         assert_eq!(chosen(&inputs, None, "Box", Some(0)), "");
         assert_eq!(chosen(&inputs, None, "Box", Some(9)), "");
+    }
+
+    #[test]
+    fn reads_what_the_phone_remote_shows() {
+        let input = Input::parse("a/HDMI100004\thdmi\tPS5\ta/HW5\tstandby\t").unwrap();
+        let json = serde_json::to_value(&input).unwrap();
+        let expected = serde_json::json!({
+            "id": "a/HDMI100004", "label": "PS5", "hdmi": true, "parent": "a/HW5", "state": "standby",
+        });
+        assert_eq!(json, expected);
+        let port = Input::parse("a/HW5\thdmi\tHDMI 1\t\tconnected\thidden").unwrap();
+        assert_eq!((port.parent, port.hidden), (None, true));
+        // As saved by a version that knew less about inputs.
+        let old: Input = toml::from_str("id = 'a'\nlabel = 'b'\nhdmi = true").unwrap();
+        assert_eq!(old.state, "");
     }
 
     #[test]

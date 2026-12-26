@@ -1,44 +1,64 @@
-// What the phone remote shows on the TV. The caller passes the theme's sizes and colors.
+import { Theme } from "theme.slint";
 
-// Where to find the remote, until the first phone is paired.
-export component RemoteHint inherits Text {
-    in property <length> u;
-    in property <string> address;
-    in property <color> text-color;
-    text: "Phone remote: " + address;
-    color: text-color;
-    font-size: 30 * u;
+// What the phone remote shows on the TV.
+
+component Label inherits Text {
+    color: Theme.muted;
+    font-family: Theme.mono;
+    font-size: 22 * Theme.u;
+    letter-spacing: 2.2 * Theme.u;
     vertical-alignment: center;
 }
 
-export component RemoteCode inherits Rectangle {
-    in property <length> u;
-    in property <string> code;
-    in property <color> surface;
-    in property <color> text-color;
-    in property <color> muted;
-    in property <color> accent;
-    width: 640 * u;
-    height: 270 * u;
-    border-radius: 28 * u;
-    border-width: 3 * u;
-    border-color: accent;
-    background: surface;
-
+// Where to find the remote, until the first phone is paired. In line with the footer.
+export component RemoteHint inherits HorizontalLayout {
+    in property <string> address;
+    spacing: 20 * Theme.u;
+    Label { text: "PHONE REMOTE"; }
     Text {
-        x: 48 * root.u;
-        y: 38 * root.u;
-        text: "Type this code on your phone";
-        color: root.muted;
-        font-size: 34 * root.u;
+        text: root.address;
+        color: Theme.text;
+        font-size: 24 * Theme.u;
+        font-weight: 500;
+        vertical-alignment: center;
     }
-    Text {
-        x: 48 * root.u;
-        y: 98 * root.u;
-        text: root.code;
-        color: root.text-color;
-        font-size: 104 * root.u;
-        font-weight: 700;
-        letter-spacing: 12 * root.u;
+}
+
+export component RemoteCode inherits Rectangle {
+    in property <string> code;
+    property <float> shown: 0;
+    animate shown { duration: 180ms; easing: Theme.ease-out; }
+    init => { shown = 1; }
+    width: 560 * Theme.u;
+    height: 252 * Theme.u;
+
+    Rectangle {
+        y: (1 - root.shown) * 16 * Theme.u;
+        opacity: root.shown;
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+        background: Theme.background;
+
+        Label {
+            x: 40 * Theme.u;
+            y: 36 * Theme.u;
+            text: "CODE FOR YOUR PHONE";
+        }
+        Rectangle {
+            y: 96 * Theme.u;
+            height: 1 * Theme.u;
+            background: Theme.line;
+        }
+        Text {
+            x: 40 * Theme.u;
+            y: 97 * Theme.u;
+            height: parent.height - self.y;
+            text: root.code;
+            color: Theme.text;
+            font-size: 104 * Theme.u;
+            font-weight: 600;
+            letter-spacing: 8 * Theme.u;
+            vertical-alignment: center;
+        }
     }
 }

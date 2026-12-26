@@ -28,7 +28,7 @@ pub struct Config {
     pub player: Player,
     #[serde(rename = "section", default)]
     pub sections: Vec<Section>,
-    /// Packages of installed apps to leave out of the app row. Android only.
+    /// Packages of installed apps to leave out of the grid of all apps. Android only.
     #[serde(default)]
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub hidden: Vec<String>,
@@ -435,6 +435,8 @@ mod tests {
                 "All apps"
             ]
         );
+        assert_eq!(config.hidden, ["com.mstar.netflixobserver"]);
+        assert_eq!(config.remote, Remote::default());
     }
 
     #[test]
@@ -453,6 +455,18 @@ mod tests {
                 title: "All apps".into()
             }]
         );
+    }
+
+    #[test]
+    fn parses_the_remote_and_hidden_apps() {
+        let tile = "[[section]]\nname='A'\n[[section.tile]]\nkind='app'\ntitle='T'\npackage='t'\n";
+        assert_eq!(parse(tile).unwrap().remote, Remote::default());
+        let text = format!("hidden = ['a.b']\n[remote]\nport = 9000\nyoutube_app = 'y'\n{tile}");
+        let config = parse(&text).unwrap();
+        assert_eq!(config.hidden, ["a.b"]);
+        assert!(config.remote.enabled);
+        assert_eq!(config.remote.port, 9000);
+        assert_eq!(config.remote.youtube_app.as_deref(), Some("y"));
     }
 
     #[test]

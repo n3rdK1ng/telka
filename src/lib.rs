@@ -1,6 +1,7 @@
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod all_apps;
 mod brand;
+// Mostly for Android, but built everywhere for the tests and the demo.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod catalog;
 mod config;
 #[cfg(all(debug_assertions, not(target_os = "android")))]
 mod demo;
@@ -11,6 +12,8 @@ mod input;
 mod launch;
 mod library;
 mod nav;
+#[cfg(any(target_os = "android", test))]
+mod remote;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod tv_input;
 mod ui;

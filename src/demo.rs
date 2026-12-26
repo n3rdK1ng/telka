@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Image, Timer};
 
-use crate::all_apps;
 use crate::brand;
+use crate::catalog::{Catalog, Prefs};
 use crate::config::Tile;
 use crate::input::Action;
 use crate::library;
@@ -58,9 +58,8 @@ pub fn start(shell: &mut Shell) {
         });
     }
     apps.sort_by(|a, b| library::natural_cmp(a.title(), b.title()));
-    shell
-        .nav
-        .set_apps(all_apps::grid(&apps, shell.nav.sections()));
+    let catalog = Catalog::new(apps, shell.nav.sections(), vec![], Prefs::default());
+    shell.nav.set_apps(catalog.grid());
     shell.show_rows();
     if let Ok(script) = std::env::var("HEARTH_DEMO_KEYS") {
         let steps = script.split_whitespace().map(str::to_owned).collect();

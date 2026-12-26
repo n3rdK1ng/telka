@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use super::player::{PlayerState, Track, TrackKind, Unavailable};
 use super::*;
 use crate::catalog::Prefs;
-use crate::config::Tile;
+use crate::config::{Section, Tile};
 
 /// Stands in for the TV, and records what it was told.
 struct FakeTv {
@@ -140,7 +140,14 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
         title: title.into(),
         package: package.into(),
     });
-    let catalog = Catalog::new(installed.into(), vec![], Prefs::default());
+    let home = [Section {
+        name: "Watch".into(),
+        tiles: vec![Tile::App {
+            title: "Music".into(),
+            package: "spotify".into(),
+        }],
+    }];
+    let catalog = Catalog::new(installed.into(), &home, vec![], Prefs::default());
     let (log, state) = (Arc::default(), Arc::new(Mutex::new(sample_state())));
     let host = FakeTv {
         log: Arc::clone(&log),
@@ -261,6 +268,9 @@ fn a_paired_phone_drives_the_tv() {
 fn apps_are_hidden_and_pinned() {
     let tv = Fixture::new();
     let phone = tv.pair();
+    let home = r#"{"package":"spotify","hidden":true}"#;
+    let refused = tv.send("POST", "/api/apps/hide", &phone, home);
+    assert_eq!(refused.status, 409);
     let hide = r#"{"package":"netflix","hidden":true}"#;
     tv.send("POST", "/api/apps/hide", &phone, hide);
     let pin = r#"{"pinned":["vlc"]}"#;

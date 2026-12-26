@@ -4,6 +4,7 @@ import { Surface, RowData, TileData } from "surface.slint";
 import { Header, Footer } from "chrome.slint";
 import { Browser, EntryData } from "browser.slint";
 import { Message } from "message.slint";
+import { RemoteCode, RemoteHint } from "remote.slint";
 
 export { Glyph, RowData, TileData, EntryData }
 
@@ -189,29 +190,22 @@ export component AppWindow inherits Window {
         home: root.view == View.home;
         folder: root.view == View.folder;
     }
+    if root.view == View.home && root.remote-address != "" && root.remote-code == "": RemoteHint {
+        width: self.preferred-width;
+        x: root.width - Theme.margin - self.width;
+        y: root.height - Theme.safe-bottom - 34 * Theme.u;
+        height: 34 * Theme.u;
+        address: root.remote-address;
+    }
 
     if root.busy || root.notice != "": Message {
         busy: root.busy;
         text: root.busy ? "Opened " + root.running : root.notice;
     }
 
-    if root.remote-address != "" && root.remote-code == "" && !root.browsing: RemoteHint {
-        x: root.width - Theme.margin - 260 * Theme.u - self.width;
-        y: 60 * Theme.u;
-        height: 72 * Theme.u;
-        u: Theme.u;
-        address: root.remote-address;
-        text-color: Theme.muted;
-    }
-
     if root.remote-code != "": RemoteCode {
         x: root.width - Theme.margin - self.width;
-        y: root.height - Theme.margin - self.height;
-        u: Theme.u;
+        y: root.height - Theme.safe-bottom - self.height;
         code: root.remote-code;
-        surface: Theme.surface;
-        text-color: Theme.text;
-        muted: Theme.muted;
-        accent: Theme.ember;
     }
 }
