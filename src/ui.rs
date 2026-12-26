@@ -330,3 +330,55 @@ fn clock_text() -> SharedString {
 fn index(value: usize) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    use crate::config::{Player, Section};
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Platform, WindowAdapter};
+    use std::rc::Rc;
+
+    struct Headless;
+
+    impl Platform for Headless {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+        }
+    }
+
+    /// Slint keeps its platform per thread, and every test has its own.
+    fn show_headless(titles: &[&str]) {
+        slint::platform::set_platform(Box::new(Headless)).unwrap();
+        let tiles = titles.iter().map(|title| Tile::Command {
+            title: (*title).into(),
+            command: "true".into(),
+            args: vec![],
+        });
+        let nav = Nav::new(vec![Section {
+            name: "Apps".into(),
+            tiles: tiles.collect(),
+        }]);
+        let launcher = Launcher::new(Player::default()).unwrap();
+        let shell = Shell::new(nav, Runner::InProcess(Arc::new(launcher))).unwrap();
+        SHELL.set(Some(shell));
+    }
+
+    fn column() -> usize {
+        SHELL.with_borrow(|shell| shell.as_ref().unwrap().nav.columns()[0])
+    }
+
+    #[test]
+    fn keys_are_ignored_while_a_program_has_the_screen() {
+        show_headless(&["A", "B", "C"]);
+        press(Action::Right);
+        assert_eq!(column(), 1);
+        with_shell(|shell| shell.busy = true);
+        press(Action::Right);
+        press(Action::Home);
+        assert_eq!(column(), 1);
+        with_shell(|shell| shell.finished(Ok(())));
+        press(Action::Right);
+        assert_eq!(column(), 2);
+    }
+}

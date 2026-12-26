@@ -7,6 +7,8 @@
 command = "mpv"
 args = []
 
+# A leading ~ means the home directory in paths, commands and arguments.
+
 # Each [[section]] is one row on the home screen, in this order.
 [[section]]
 name = "Apps"
@@ -29,7 +31,6 @@ args = ["--", "chromium", "--start-fullscreen"]
 name = "Library"
 
 # A "library" tile browses a directory of folders and video files.
-# A leading ~ means the home directory.
 [[section.tile]]
 kind = "library"
 title = "Videos"

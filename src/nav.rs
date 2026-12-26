@@ -98,9 +98,18 @@ impl Level {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     row: usize,
-    columns: Vec<usize>,
+    #[serde(default)]
+    rows: Vec<SavedRow>,
     #[serde(default)]
     levels: Vec<SavedLevel>,
+}
+
+/// Holds the tile itself, because the rows may be different when it is restored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SavedRow {
+    name: String,
+    column: usize,
+    tile: Option<Tile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,24 +153,56 @@ impl Nav {
         &self.sections
     }
 
-    /// Swaps the rows while running. Every row keeps its focused tile, wherever it moved to.
+    /// Swaps the rows while running. Focus stays on the same tiles, wherever they moved to.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn set_sections(&mut self, sections: Vec<Section>) {
-        self.columns = sections
+        let (row, rows) = (self.row, self.saved_rows());
+        self.sections = sections;
+        self.focus_rows(row, &rows);
+    }
+
+    fn saved_rows(&self) -> Vec<SavedRow> {
+        self.sections
             .iter()
-            .enumerate()
-            .map(|(row, section)| {
-                let column = self.columns.get(row).copied().unwrap_or(0);
-                let focused = self.sections.get(row).and_then(|old| old.tiles.get(column));
-                section
-                    .tiles
-                    .iter()
-                    .position(|tile| Some(tile) == focused)
-                    .unwrap_or(column.min(section.tiles.len() - 1))
+            .zip(&self.columns)
+            .map(|(section, &column)| SavedRow {
+                name: section.name.clone(),
+                column,
+                tile: section.tiles.get(column).cloned(),
+            })
+            .collect()
+    }
+
+    /// Finds saved rows by name and their tiles by content. Where one is gone, focus goes to
+    /// what is now at its position, or to the last one there is.
+    fn focus_rows(&mut self, row: usize, saved: &[SavedRow]) {
+        let mut rows: Vec<Option<&SavedRow>> = vec![None; self.sections.len()];
+        let mut focused = None;
+        for (index, old) in saved.iter().enumerate() {
+            // Two rows may have the same name, so the one at the same position goes first.
+            let mut candidates = std::iter::once(index).chain(0..self.sections.len());
+            let found = candidates.find(|&i| {
+                rows.get(i).is_some_and(Option::is_none) && self.sections[i].name == old.name
+            });
+            if let Some(found) = found {
+                rows[found] = Some(old);
+                if index == row {
+                    focused = Some(found);
+                }
+            }
+        }
+        self.row = focused.unwrap_or(row.min(self.sections.len().saturating_sub(1)));
+        self.columns = rows
+            .iter()
+            .zip(&self.sections)
+            .map(|(old, section)| {
+                let Some(old) = old else { return 0 };
+                let mut tiles = section.tiles.iter();
+                tiles
+                    .position(|tile| Some(tile) == old.tile.as_ref())
+                    .unwrap_or(old.column.min(section.tiles.len() - 1))
             })
             .collect();
-        self.row = self.row.min(sections.len().saturating_sub(1));
-        self.sections = sections;
     }
 
     pub fn columns(&self) -> &[usize] {
@@ -299,7 +340,7 @@ impl Nav {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             row: self.row,
-            columns: self.columns.clone(),
+            rows: self.saved_rows(),
             levels: self
                 .levels
                 .iter()
@@ -312,18 +353,10 @@ impl Nav {
         }
     }
 
-    /// Goes back to a saved place. The config may have been edited since, so focus is clamped.
+    /// Goes back to a saved place, even if the config has been edited since.
     #[must_use]
     pub fn restore(&mut self, snapshot: Snapshot) -> Option<Effect> {
-        self.row = snapshot.row.min(self.sections.len().saturating_sub(1));
-        for ((column, saved), section) in self
-            .columns
-            .iter_mut()
-            .zip(snapshot.columns)
-            .zip(&self.sections)
-        {
-            *column = saved.min(section.tiles.len() - 1);
-        }
+        self.focus_rows(snapshot.row, &snapshot.rows);
         self.levels = snapshot
             .levels
             .into_iter()
@@ -335,7 +368,7 @@ impl Nav {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use Action::*;
 
@@ -379,8 +412,12 @@ mod tests {
         }
     }
 
+    /// Entry 0 is a folder without a test of its own, so that "Series" is not the default focus.
     fn films() -> Vec<Entry> {
-        let mut entries = vec![entry("/films", "Series", true)];
+        let mut entries = vec![
+            entry("/films", "Kids", true),
+            entry("/films", "Series", true),
+        ];
         entries.extend((1..=20).map(|i| entry("/films", &format!("{i}.mkv"), false)));
         entries
     }
@@ -443,9 +480,9 @@ mod tests {
         press(&mut nav, &[Down, Right]);
         assert_eq!(focus(&nav), 9);
         press(&mut nav, &[Right, Right, Down]);
-        assert_eq!(focus(&nav), 20);
+        assert_eq!(focus(&nav), 21);
         press(&mut nav, &[Left]);
-        assert_eq!(focus(&nav), 12);
+        assert_eq!(focus(&nav), 13);
     }
 
     #[test]
@@ -455,8 +492,11 @@ mod tests {
             title: "1.mkv".into(),
             path: "/films/1.mkv".into(),
         };
-        assert_eq!(press(&mut nav, &[Down, Select]), Some(Effect::Launch(job)));
-        assert_eq!(focus(&nav), 1);
+        assert_eq!(
+            press(&mut nav, &[Down, Down, Select]),
+            Some(Effect::Launch(job))
+        );
+        assert_eq!(focus(&nav), 2);
     }
 
     #[test]
@@ -464,13 +504,15 @@ mod tests {
         let mut nav = in_library();
         let series = Path::new("/films/Series");
         assert_eq!(
-            press(&mut nav, &[Select]),
+            press(&mut nav, &[Down, Select]),
             Some(Effect::Scan(series.into()))
         );
+        assert_eq!(focus(&nav), 0);
         nav.listing_ready(series, Ok(vec![entry("/films/Series", "s1.mkv", false)]));
         assert_eq!(press(&mut nav, &[Back]), None);
         assert_eq!(nav.level().unwrap().title, "Films");
-        assert_eq!(nav.level().unwrap().entries().len(), 21);
+        assert_eq!(nav.level().unwrap().entries().len(), 22);
+        assert_eq!(focus(&nav), 1);
         press(&mut nav, &[Back]);
         assert!(nav.level().is_none());
         assert_eq!(nav.row(), 1);
@@ -539,7 +581,7 @@ mod tests {
     #[test]
     fn snapshot_restores_nested_folders_by_entry_name() {
         let mut before = in_library();
-        press(&mut before, &[Select]);
+        press(&mut before, &[Down, Select]);
         let series = Path::new("/films/Series");
         let episodes = |names: &[&str]| -> Vec<Entry> {
             names
@@ -564,7 +606,7 @@ mod tests {
             Some(Effect::Scan("/films".into()))
         );
         nav.listing_ready(Path::new("/films"), Ok(films()));
-        assert_eq!(focus(&nav), 0);
+        assert_eq!(focus(&nav), 1);
         press(&mut nav, &[Back]);
         assert_eq!(nav.row(), 1);
     }
@@ -611,15 +653,47 @@ mod tests {
         assert_eq!(nav.handle(Select), Some(Effect::Launch(job)));
     }
 
+    /// A place other than the default: the last tile of the first row, and an open folder.
+    pub fn nested_snapshot() -> Snapshot {
+        let mut nav = nav();
+        press(&mut nav, &[Right, Right, Down, Select]);
+        nav.listing_ready(Path::new("/films"), Ok(films()));
+        press(&mut nav, &[Down, Select]);
+        nav.snapshot()
+    }
+
+    #[test]
+    fn restore_finds_tiles_that_moved() {
+        // Focus was on "C", the third tile of "Apps", and on "Films" in the second row.
+        let mut new_row = sections().remove(0);
+        new_row.name = "New".into();
+        let [mut apps, library] = <[Section; 2]>::try_from(sections()).unwrap();
+        apps.tiles = vec![command("New"), command("C"), command("A"), command("B")];
+        let mut nav = Nav::new(vec![new_row, apps, library]);
+        assert!(nav.restore(nested_snapshot()).is_some());
+        assert_eq!((nav.row(), nav.columns()), (2, &[0, 1, 0][..]));
+    }
+
+    #[test]
+    fn rows_with_the_same_name_keep_their_own_focus() {
+        let twins = || vec![sections().remove(0), sections().remove(0)];
+        let mut nav = Nav::new(twins());
+        press(&mut nav, &[Right, Down, Right, Right]);
+        nav.set_sections(twins());
+        assert_eq!((nav.row(), nav.columns()), (1, &[1, 2][..]));
+    }
+
     #[test]
     fn restore_clamps_to_a_smaller_config() {
-        let mut nav = nav();
-        let snapshot = Snapshot {
-            row: 7,
-            columns: vec![9, 9, 9],
-            levels: vec![],
-        };
-        assert_eq!(nav.restore(snapshot), None);
-        assert_eq!((nav.row(), nav.columns()), (1, &[2, 0][..]));
+        let mut before = nav();
+        press(&mut before, &[Right, Right, Down]);
+        let mut smaller = sections();
+        smaller.truncate(1);
+        smaller[0].tiles.truncate(2);
+        let mut nav = Nav::new(smaller);
+        assert_eq!(nav.restore(before.snapshot()), None);
+        assert_eq!((nav.row(), nav.columns()), (0, &[1][..]));
+        // What it was saved with is still intact.
+        assert_eq!(before.columns(), [2, 0]);
     }
 }

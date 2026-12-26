@@ -15,6 +15,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
+use crate::library;
 use crate::nav::{Job, Nav, Snapshot};
 use crate::ui::{self, Shell, in_background, with_shell};
 
@@ -271,7 +272,7 @@ impl Activity {
                 package: package.into(),
             })
             .collect();
-        apps.sort_by_cached_key(|tile| tile.title().to_lowercase());
+        apps.sort_by(|a, b| library::natural_cmp(a.title(), b.title()));
         Ok(apps)
     }
 

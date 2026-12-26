@@ -3,6 +3,8 @@
 use std::cmp::Ordering;
 use std::path::Path;
 
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+
 const VIDEO_EXTENSIONS: &[&str] = &["mkv", "mp4", "avi", "mov", "webm", "m4v"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,13 +44,16 @@ fn is_video(path: &Path) -> bool {
         .is_some_and(|ext| VIDEO_EXTENSIONS.iter().any(|v| ext.eq_ignore_ascii_case(v)))
 }
 
-/// Case-insensitive, with digit runs compared as numbers: "Episode 2" before "Episode 10".
-fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let (a_lower, b_lower) = (a.to_lowercase(), b.to_lowercase());
-    let (mut x, mut y) = (a_lower.as_str(), b_lower.as_str());
+/// Czech alphabetical order, with digit runs compared as numbers: "Episode 2" before "Episode 10".
+///
+/// Case and accents only break ties, except in the letters that Czech sorts on their own:
+/// č, ř, š and ž follow their plain letter, and ch follows h.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let (a_folded, b_folded) = (fold(a), fold(b));
+    let (mut x, mut y) = (a_folded.as_str(), b_folded.as_str());
     loop {
         let (Some(cx), Some(cy)) = (x.chars().next(), y.chars().next()) else {
-            // Equal apart from case or leading zeros: fall back to a stable order.
+            // Equal apart from case, accents or leading zeros: fall back to a stable order.
             return x.len().cmp(&y.len()).then_with(|| a.cmp(b));
         };
         let order = if cx.is_ascii_digit() && cy.is_ascii_digit() {
@@ -63,6 +68,33 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
             return order;
         }
     }
+}
+
+/// Follows a letter to sort it after all words with the plain letter. Greater than any letter.
+const AFTER: char = char::MAX;
+
+/// Lower case without accents. Decomposing also makes names written by macOS, which stores the
+/// accent as a character of its own, equal to others.
+fn fold(text: &str) -> String {
+    const CARON: char = '\u{30c}';
+    let mut folded = String::with_capacity(text.len());
+    for c in text.to_lowercase().nfd() {
+        match (folded.chars().next_back(), c) {
+            (Some('c' | 'r' | 's' | 'z'), CARON) => folded.push(AFTER),
+            (Some('c'), 'h') => {
+                folded.pop();
+                folded.extend(['h', AFTER]);
+            }
+            _ if is_combining_mark(c) => {}
+            _ => folded.push(match c {
+                'ł' => 'l',
+                'đ' => 'd',
+                'ø' => 'o',
+                _ => c,
+            }),
+        }
+    }
+    folded
 }
 
 /// Splits the leading digits off `text` and returns them without leading zeros.
@@ -137,13 +169,50 @@ mod tests {
 
     #[test]
     fn sorts_naturally() {
-        let mut names = vec!["E10", "e2", "E1", "e01", "Žena", "a", "E2 b", "E2 a"];
-        names.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(
-            names,
-            ["a", "E1", "e01", "e2", "E2 a", "E2 b", "E10", "Žena"]
-        );
+        assert_sorted(&["a", "E1", "e01", "e2", "E2 a", "E2 b", "E10", "Žena"]);
         // Longer than any integer type.
         assert!(natural_cmp("99999999999999999999998", "99999999999999999999999").is_lt());
+    }
+
+    /// Checks every pair, so that the order is also proven to be consistent.
+    fn assert_sorted(names: &[&str]) {
+        for (i, a) in names.iter().enumerate() {
+            for (j, b) in names.iter().enumerate() {
+                assert_eq!(natural_cmp(a, b), i.cmp(&j), "{a} and {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn sorts_czech_letters_where_a_czech_reader_expects_them() {
+        assert_sorted(&[
+            "Amélie",
+            "Cesta",
+            "Cyril",
+            "Čelisti",
+            "Ďábel",
+            "Dům",
+            "Ela",
+            "Éra",
+            "Hvězda",
+            "Chata",
+            "Interstellar",
+            "Rys",
+            "Řeka",
+            "Sůl",
+            "Šakal",
+            "Tma",
+            "Úsvit",
+            "Zuzana",
+            "Žena",
+            "Život",
+        ]);
+    }
+
+    #[test]
+    fn accents_break_ties_only() {
+        assert_sorted(&["Byt", "Být", "Byt 2"]);
+        // The second name is decomposed, as macOS writes it.
+        assert_sorted(&["Cz", "C\u{30c}a", "Čb", "D"]);
     }
 }

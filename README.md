@@ -69,6 +69,8 @@ title = "Films"
 path = "~/Videos"
 ```
 
+A leading `~` means the home directory in `path`, `command` and every entry of `args`.
+
 A command must keep running until its program closes; one that returns at once, like `open` on
 macOS, brings the launcher straight back.
 

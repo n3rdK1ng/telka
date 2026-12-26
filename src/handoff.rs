@@ -106,9 +106,10 @@ mod tests {
         ] {
             let handoff = Handoff {
                 job: Some(job),
-                notice: None,
-                snapshot: Snapshot::default(),
+                notice: Some("Line 1\nLine 2".into()),
+                snapshot: crate::nav::tests::nested_snapshot(),
             };
+            assert_ne!(handoff.snapshot, Snapshot::default());
             handoff.write(&path).unwrap();
             assert_eq!(Handoff::take(&path), Some(handoff));
             assert_eq!(Handoff::take(&path), None);

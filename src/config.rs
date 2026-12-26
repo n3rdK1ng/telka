@@ -87,10 +87,13 @@ impl Config {
             return Err("no tiles are configured".into());
         }
         for tile in config.sections.iter_mut().flat_map(|s| &mut s.tiles) {
-            if let Tile::Library { path, .. } = tile {
-                *path = expand_home(path, home);
+            match tile {
+                Tile::Library { path, .. } => *path = expand_home(path, home),
+                Tile::Command { command, args, .. } => expand_command(command, args, home),
+                Tile::App { .. } => {}
             }
         }
+        expand_command(&mut config.player.command, &mut config.player.args, home);
         Ok(config)
     }
 
@@ -135,8 +138,21 @@ fn config_path(xdg_config_home: Option<OsString>, home: Option<&Path>) -> Option
 
 fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
     match (path.strip_prefix("~"), home) {
+        (Ok(rest), Some(home)) if rest.as_os_str().is_empty() => home.to_path_buf(),
         (Ok(rest), Some(home)) => home.join(rest),
         _ => path.to_path_buf(),
+    }
+}
+
+/// As in a shell, only a leading `~` counts, so `--dir=~/x` stays as it is.
+fn expand_command(command: &mut String, args: &mut [String], home: Option<&Path>) {
+    for word in std::iter::once(command).chain(args) {
+        // A home directory that is not UTF-8 cannot be written into a string.
+        if let Some(expanded) = expand_home(Path::new(word), home).to_str()
+            && word.starts_with('~')
+        {
+            *word = expanded.to_owned();
+        }
     }
 }
 
@@ -192,6 +208,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn expands_home_in_commands_and_the_player() {
+        let text = r#"
+            [player]
+            command = "~/bin/mpv"
+            args = ["--fs", "~/a/b", "--x=~/c", "~other/d", "~"]
+            [[section]]
+            name = "All"
+            [[section.tile]]
+            kind = "command"
+            title = "Web"
+            command = "~/bin/web"
+            args = ["-c", "~/web.conf"]
+            "#;
+        let config = parse(text).unwrap();
+        assert_eq!(config.player.command, "/home/tv/bin/mpv");
+        assert_eq!(
+            config.player.args,
+            ["--fs", "/home/tv/a/b", "--x=~/c", "~other/d", "/home/tv"]
+        );
+        let web = Tile::Command {
+            title: "Web".into(),
+            command: "/home/tv/bin/web".into(),
+            args: vec!["-c".into(), "/home/tv/web.conf".into()],
+        };
+        assert_eq!(config.sections[0].tiles, [web]);
+        let config = Config::parse(text, None).unwrap();
+        assert_eq!(config.player.command, "~/bin/mpv");
     }
 
     #[test]
