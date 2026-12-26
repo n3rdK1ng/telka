@@ -13,12 +13,12 @@ use slint::android::AndroidApp;
 use slint::android::android_activity::{MainEvent, PollEvent};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::catalog::{Catalog, Prefs};
+use crate::all_apps;
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
-use crate::nav::{Job, Nav, Snapshot};
-use crate::remote::{self, lock, player};
+use crate::nav::{Job, Nav, Screen, Snapshot};
+use crate::tv_input::{self, Input};
 use crate::ui::{self, Shell, in_background, with_shell};
 
 /// The size in which apps supply banners for 1080p. Larger ones would only cost memory.
@@ -37,6 +37,9 @@ bind_java_type! {
         fn picture(package: JString, banner_width: jint, banner_height: jint, icon_size: jint) -> jbyte[],
         fn release_apks(),
         fn storage_allowed() -> jboolean,
+        fn inputs() -> JString,
+        fn open_input(id: JString) -> JString,
+        fn open_settings() -> JString,
     },
 }
 
@@ -77,21 +80,22 @@ fn run(app: AndroidApp) -> Result<(), String> {
     };
     slint::android::init_with_event_listener(app, listener).map_err(|e| e.to_string())?;
 
+    let (mut config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
     let state = State::load(&state_file);
     // The apps of last time are shown at once; `refresh_apps` corrects them.
-    let prefs = Prefs::load(&data_dir.join("apps.toml"));
-    let catalog = Catalog::new(state.apps, config.hidden.clone(), prefs);
-    let catalog = Arc::new(Mutex::new(catalog));
-    // A video player of hearth's own takes the place of `Unavailable`.
-    let player = Box::new(player::Unavailable);
-    let remote_error = remote::start(&activity, &config, &data_dir, catalog.clone(), player).err();
+    config.add_system_tiles();
     let apps = Apps {
         configured: config.sections,
-        catalog,
+        hide_missing: config.hide_missing,
+        installed: state.apps,
+        inputs: state.inputs,
         ..Apps::default()
     };
-    let mut shell = Shell::new(Nav::new(apps.sections()), activity)?;
+    let mut nav = Nav::new(apps.sections());
+    nav.set_apps(apps.grid());
+    let mut shell = Shell::new(nav, activity)?;
     shell.apps = apps;
+    shell.show_rows();
     let effect = shell.nav.restore(state.snapshot);
     shell.apply(effect);
     if let Some(error) = config_error.or(remote_error) {
@@ -111,6 +115,8 @@ extern "system" fn Java_dev_hearth_HearthActivity_homePressed(_: EnvUnowned<'_>)
 struct State {
     snapshot: Snapshot,
     apps: Vec<Tile>,
+    #[serde(default)]
+    inputs: Vec<Input>,
 }
 
 impl State {
@@ -124,8 +130,10 @@ impl State {
 #[derive(Default)]
 pub struct Apps {
     configured: Vec<Section>,
-    /// Shared with the phone remote.
-    catalog: Arc<Mutex<Catalog>>,
+    hide_missing: bool,
+    /// Empty until they were listed for the first time.
+    installed: Vec<Tile>,
+    inputs: Vec<Input>,
     /// By package.
     pictures: HashMap<String, Image>,
     /// Packages whose picture was asked for, so that each is drawn once.
@@ -133,17 +141,37 @@ pub struct Apps {
 }
 
 impl Apps {
-    /// The configured rows, then the installed apps that are not hidden.
+    /// The rows of the home screen.
     fn sections(&self) -> Vec<Section> {
         let mut sections = self.configured.clone();
-        let tiles = lock(&self.catalog).tiles();
-        if !tiles.is_empty() {
-            sections.push(Section {
-                name: "Apps".into(),
-                tiles,
-            });
+        if self.hide_missing {
+            for section in &mut sections {
+                section.tiles.retain(|tile| !self.is_missing(tile));
+            }
+            sections.retain(|section| !section.tiles.is_empty());
         }
         sections
+    }
+
+    fn grid(&self) -> Vec<Tile> {
+        all_apps::grid(&self.installed, &self.configured)
+    }
+
+    /// Whether the TV lacks the app or input. Nothing is missing before the apps are known.
+    pub fn is_missing(&self, tile: &Tile) -> bool {
+        if self.installed.is_empty() {
+            return false;
+        }
+        match tile {
+            Tile::App { package, .. } => !self
+                .installed
+                .iter()
+                .any(|app| matches!(app, Tile::App { package: p, .. } if p == package)),
+            Tile::Input { title, input, port } => {
+                tv_input::choose(&self.inputs, input.as_deref(), title, *port).is_none()
+            }
+            _ => false,
+        }
     }
 
     pub fn picture(&self, tile: &Tile) -> Image {
@@ -158,20 +186,15 @@ fn refresh_apps(activity: &Activity) {
     let lister = activity.clone();
     let activity = activity.clone();
     in_background(
-        move || lister.apps(),
-        move |shell, apps| match apps {
-            Ok(apps) => {
-                let mut catalog = lock(&shell.apps.catalog);
-                let changed = apps != catalog.installed();
-                if changed {
-                    catalog.set_installed(apps);
-                }
-                drop(catalog);
-                if changed {
-                    remote::changed();
-                    shell.show_apps(activity);
-                } else {
-                    shell.load_pictures(activity);
+        move || lister.apps().and_then(|apps| Ok((apps, lister.inputs()?))),
+        move |shell, found| match found {
+            Ok((apps, inputs)) => {
+                if apps != shell.apps.installed || inputs != shell.apps.inputs {
+                    shell.apps.installed = apps;
+                    shell.apps.inputs = inputs;
+                    shell.nav.set_sections(shell.apps.sections());
+                    shell.nav.set_apps(shell.apps.grid());
+                    shell.show_rows();
                 }
             }
             Err(error) => shell
@@ -196,7 +219,8 @@ impl Shell {
     fn save(&self, file: &Path) {
         let state = State {
             snapshot: self.nav.snapshot(),
-            apps: lock(&self.apps.catalog).installed().to_vec(),
+            apps: self.apps.installed.clone(),
+            inputs: self.apps.inputs.clone(),
         };
         let result = toml::to_string(&state)
             .map_err(|e| e.to_string())
@@ -206,10 +230,16 @@ impl Shell {
         }
     }
 
-    /// Fetches missing pictures one after another on a background thread.
-    fn load_pictures(&mut self, activity: Activity) {
+    /// Fetches missing pictures one after another on a background thread. Those of the grid
+    /// wait until it is open, because they would take most of the memory.
+    pub fn load_pictures(&mut self, activity: Activity) {
         let mut wanted = Vec::new();
-        for tile in self.nav.sections().iter().flat_map(|s| &s.tiles) {
+        let grid = match self.nav.screen() {
+            Screen::Apps => self.nav.apps(),
+            _ => &[],
+        };
+        let home = self.nav.sections().iter().flat_map(|s| &s.tiles);
+        for tile in home.chain(grid) {
             if let Tile::App { package, .. } = tile
                 && self.apps.requested.insert(package.clone())
             {
@@ -271,13 +301,30 @@ impl Activity {
     }
 
     pub fn run(&self, job: &Job) -> Result<(), String> {
-        // Both methods return an empty string or a message for the user.
+        // These methods return an empty string or a message for the user.
         let message = match job {
             Job::Command { .. } => "Android cannot run commands. Use an app tile.".into(),
-            Job::App { package, .. } => self.call(|env, activity| {
-                let package = JString::new(env, package)?;
-                activity.launch(env, package)?.try_to_string(env)
-            })?,
+            Job::App { title, package } => self
+                .call(|env, activity| {
+                    let package = JString::new(env, package)?;
+                    activity.launch(env, package)?.try_to_string(env)
+                })?
+                .replace(package, title),
+            Job::Input { title, input, port } => {
+                let inputs = self.inputs()?;
+                let Some(found) = tv_input::choose(&inputs, input.as_deref(), title, *port) else {
+                    return Err(format!(
+                        "{title} was not found. Check that it is connected and switched on."
+                    ));
+                };
+                self.call(|env, activity| {
+                    let id = JString::new(env, &found.id)?;
+                    activity.open_input(env, id)?.try_to_string(env)
+                })?
+            }
+            Job::Settings { .. } => {
+                self.call(|env, activity| activity.open_settings(env)?.try_to_string(env))?
+            }
             Job::Play { path, .. } => self.call(|env, activity| {
                 let path = JString::new(env, path.to_string_lossy())?;
                 activity.play(env, path)?.try_to_string(env)
@@ -302,6 +349,11 @@ impl Activity {
             .collect();
         apps.sort_by(|a, b| library::natural_cmp(a.title(), b.title()));
         Ok(apps)
+    }
+
+    fn inputs(&self) -> Result<Vec<Input>, String> {
+        let text = self.call(|env, activity| activity.inputs(env)?.try_to_string(env))?;
+        Ok(text.lines().filter_map(Input::parse).collect())
     }
 
     fn picture(&self, package: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {

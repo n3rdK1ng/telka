@@ -9,7 +9,8 @@ args = []
 
 # A leading ~ means the home directory in paths, commands and arguments.
 
-# Each [[section]] is one row on the home screen, in this order.
+# Each [[section]] is one row on the home screen, in this order. The first has large tiles, the
+# others smaller ones below their name.
 [[section]]
 name = "Apps"
 
@@ -28,7 +29,7 @@ command = "cage"
 args = ["--", "chromium", "--start-fullscreen"]
 
 [[section]]
-name = "Library"
+name = "More"
 
 # A "library" tile browses a directory of folders and video files.
 [[section.tile]]

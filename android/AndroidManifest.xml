@@ -36,12 +36,7 @@
             <data android:mimeType="video/*" />
         </intent>
         <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="https" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="twitch" />
+            <action android:name="android.media.tv.TvInputService" />
         </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />

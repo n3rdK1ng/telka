@@ -1,0 +1,59 @@
+import { Theme } from "theme.slint";
+
+export enum Glyph { none, controller, screen, settings, apps, folder, terminal, absent }
+
+component Stroke inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+// Pictures for tiles without art, drawn on a grid of 24 by 24.
+export component Icon inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <color> ink;
+    property <length> pen: self.width / 24 * 1.5;
+
+    if root.glyph == Glyph.controller: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 7.2 5.5 H 16.8 C 19 5.5 20.4 6.9 20.8 9.1 L 21.9 15.3 C 22.3 17.6 21 19 19.4 19 C 18.2 19 17.3 18.4 16.7 17.4 L 15.5 15.4 H 8.5 L 7.3 17.4 C 6.7 18.4 5.8 19 4.6 19 C 3 19 1.7 17.6 2.1 15.3 L 3.2 9.1 C 3.6 6.9 5 5.5 7.2 5.5 Z M 8.4 8.6 V 12.4 M 6.5 10.5 H 10.3";
+    }
+    if root.glyph == Glyph.controller: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen * 1.35;
+        commands: "M 14.6 11.8 H 14.61 M 17.4 9.2 H 17.41";
+    }
+    if root.glyph == Glyph.screen: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 4.5 4.5 H 19.5 C 20.9 4.5 22 5.6 22 7 V 14.5 C 22 15.9 20.9 17 19.5 17 H 4.5 C 3.1 17 2 15.9 2 14.5 V 7 C 2 5.6 3.1 4.5 4.5 4.5 Z M 8 20.5 H 16";
+    }
+    if root.glyph == Glyph.settings: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 3 7 H 12.5 M 17.5 7 H 21 M 3 17 H 6.5 M 11.5 17 H 21 M 12.5 7 A 2.5 2.5 0 1 0 17.5 7 A 2.5 2.5 0 1 0 12.5 7 M 6.5 17 A 2.5 2.5 0 1 0 11.5 17 A 2.5 2.5 0 1 0 6.5 17";
+    }
+    if root.glyph == Glyph.apps: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 4 4 H 10 V 10 H 4 Z M 14 4 H 20 V 10 H 14 Z M 4 14 H 10 V 20 H 4 Z M 14 14 H 20 V 20 H 14 Z";
+    }
+    if root.glyph == Glyph.folder: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 4.5 4.5 H 8.8 L 11.3 7.5 H 19.5 C 20.9 7.5 22 8.6 22 10 V 17 C 22 18.4 20.9 19.5 19.5 19.5 H 4.5 C 3.1 19.5 2 18.4 2 17 V 7 C 2 5.6 3.1 4.5 4.5 4.5 Z";
+    }
+    if root.glyph == Glyph.absent: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 3 12 A 9 9 0 1 0 21 12 A 9 9 0 1 0 3 12 M 5.64 5.64 L 18.36 18.36";
+    }
+    if root.glyph == Glyph.terminal: Stroke {
+        stroke: root.ink;
+        stroke-width: root.pen;
+        commands: "M 5 7 L 10 12 L 5 17 M 12.5 17.5 H 19";
+    }
+}

@@ -33,7 +33,7 @@ impl Launcher {
     /// Blocks until the program exits. Returns a message for the user if something went wrong.
     pub fn run(&self, job: &Job) -> Result<(), String> {
         let Some((program, args)) = command_line(job, &self.player, self.runtime_dir.path()) else {
-            return Err("App tiles only work on Android.".into());
+            return Err(format!("{} only opens on Android TV.", job.title()));
         };
         let status = Command::new(program)
             .args(args)
@@ -57,7 +57,7 @@ fn command_line<'a>(
     dir: &Path,
 ) -> Option<(&'a str, Vec<OsString>)> {
     match job {
-        Job::App { .. } => None,
+        Job::App { .. } | Job::Input { .. } | Job::Settings { .. } => None,
         Job::Command { command, args, .. } => {
             Some((command, args.iter().map(Into::into).collect()))
         }

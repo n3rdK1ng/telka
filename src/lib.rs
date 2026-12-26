@@ -1,6 +1,8 @@
-#[cfg(any(target_os = "android", test))]
-mod catalog;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod all_apps;
 mod config;
+#[cfg(all(debug_assertions, not(target_os = "android")))]
+mod demo;
 #[cfg(not(target_os = "android"))]
 mod handoff;
 mod input;
@@ -8,8 +10,8 @@ mod input;
 mod launch;
 mod library;
 mod nav;
-#[cfg(any(target_os = "android", test))]
-mod remote;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod tv_input;
 mod ui;
 
 #[cfg(target_os = "android")]

@@ -1,0 +1,100 @@
+//! Debug builds only: fills the UI with the apps and banners of a pretend TV, and can press keys
+//! and save screenshots by itself. See `demo/README.md`.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::time::Duration;
+
+use slint::{ComponentHandle, Image, Timer};
+
+use crate::all_apps;
+use crate::config::Tile;
+use crate::input::Action;
+use crate::ui::{self, Shell, with_shell};
+
+#[derive(Default)]
+pub struct Demo {
+    installed: HashMap<String, Image>,
+}
+
+impl Demo {
+    pub fn picture(&self, tile: &Tile) -> Image {
+        match tile {
+            Tile::App { package, .. } => self.installed.get(package).cloned().unwrap_or_default(),
+            _ => Image::default(),
+        }
+    }
+
+    pub fn is_missing(&self, tile: &Tile) -> bool {
+        matches!(tile, Tile::App { package, .. }
+            if !self.installed.is_empty() && !self.installed.contains_key(package))
+    }
+}
+
+/// Does nothing unless `HEARTH_DEMO` is set to a directory.
+pub fn start(shell: &mut Shell) {
+    let Some(dir) = std::env::var_os("HEARTH_DEMO") else {
+        return;
+    };
+    let dir = Path::new(&dir);
+    let list = std::fs::read_to_string(dir.join("apps.txt")).expect("apps.txt in the demo folder");
+    let mut apps = Vec::new();
+    for (package, title) in list.lines().filter_map(|line| line.split_once('\t')) {
+        let picture = Image::load_from_path(&dir.join(format!("{package}.png")));
+        shell
+            .demo
+            .installed
+            .insert(package.into(), picture.unwrap_or_default());
+        apps.push(Tile::App {
+            title: title.into(),
+            package: package.into(),
+        });
+    }
+    shell
+        .nav
+        .set_apps(all_apps::grid(&apps, shell.nav.sections()));
+    shell.show_rows();
+    if let Ok(script) = std::env::var("HEARTH_DEMO_KEYS") {
+        let steps = script.split_whitespace().map(str::to_owned).collect();
+        Timer::single_shot(Duration::from_millis(100), move || step(steps));
+    }
+}
+
+/// `right`, `ok` and so on press a key, a number waits that many milliseconds, `notice` shows a
+/// message, `quit` ends, and anything else is the file to save a screenshot to, as PPM.
+fn step(mut steps: VecDeque<String>) {
+    let Some(word) = steps.pop_front() else {
+        return;
+    };
+    let mut wait = 0;
+    match word.as_str() {
+        "up" => ui::press(Action::Up),
+        "down" => ui::press(Action::Down),
+        "left" => ui::press(Action::Left),
+        "right" => ui::press(Action::Right),
+        "ok" => ui::press(Action::Select),
+        "back" => ui::press(Action::Back),
+        "home" => ui::press(Action::Home),
+        "notice" => with_shell(|shell| {
+            shell.nav.show_notice(
+                "PlayStation 5 was not found. Check that it is connected and switched on.",
+            );
+        }),
+        "quit" => {
+            let _ = slint::quit_event_loop();
+        }
+        word => match word.parse() {
+            Ok(time) => wait = time,
+            Err(_) => with_shell(|shell| save(shell, Path::new(word))),
+        },
+    }
+    Timer::single_shot(Duration::from_millis(wait), move || step(steps));
+}
+
+fn save(shell: &Shell, file: &Path) {
+    let pixels = shell.window().window().take_snapshot();
+    let pixels = pixels.expect("the renderer can take a screenshot");
+    let mut ppm = format!("P6 {} {} 255\n", pixels.width(), pixels.height()).into_bytes();
+    ppm.extend(pixels.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
+    std::fs::write(file, ppm).expect("the screenshot can be written");
+}

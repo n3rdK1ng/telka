@@ -1,0 +1,69 @@
+# The home screen on Android without a config file: whichever of these the TV has.
+hide_missing = true
+
+[[section]]
+name = "Watch"
+
+[[section.tile]]
+kind = "input"
+title = "HDMI 1"
+port = 1
+
+[[section.tile]]
+kind = "app"
+title = "YouTube"
+package = "com.google.android.youtube.tv"
+
+[[section.tile]]
+kind = "app"
+title = "SmartTube"
+package = "org.smarttube.stable"
+
+[[section.tile]]
+kind = "app"
+title = "Spotify"
+package = "com.spotify.tv.android"
+
+[[section.tile]]
+kind = "app"
+title = "Twitch"
+package = "tv.twitch.android.app"
+
+[[section.tile]]
+kind = "app"
+title = "Netflix"
+package = "com.netflix.ninja"
+
+[[section]]
+name = "More"
+
+[[section.tile]]
+kind = "app"
+title = "Jellyfin"
+package = "org.jellyfin.androidtv"
+
+[[section.tile]]
+kind = "app"
+title = "Kodi"
+package = "org.xbmc.kodi"
+
+[[section.tile]]
+kind = "app"
+title = "VLC"
+package = "org.videolan.vlc"
+
+[[section.tile]]
+kind = "app"
+title = "Prime Video"
+package = "com.amazon.amazonvideo.livingroom"
+
+[[section.tile]]
+kind = "library"
+title = "Videos"
+path = "~/Movies"
+
+[[section.tile]]
+kind = "settings"
+
+[[section.tile]]
+kind = "apps"

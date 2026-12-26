@@ -127,6 +127,18 @@ public final class HearthActivity extends NativeActivity {
         return start(VideoProvider.viewIntent(path), "No video player is installed. Install VLC, for example.");
     }
 
+    String inputs() {
+        return TvInputs.list(this);
+    }
+
+    String openInput(String id) {
+        return start(TvInputs.viewIntent(this, id), "This TV has no app that can show the input.");
+    }
+
+    String openSettings() {
+        return start(new Intent(Settings.ACTION_SETTINGS), "This TV has no settings app.");
+    }
+
     private String start(Intent intent, String notFound) {
         try {
             startActivity(intent);
@@ -140,7 +152,8 @@ public final class HearthActivity extends NativeActivity {
 
     /**
      * The app's banner (bannerWidth x bannerHeight) or, without one, its icon (iconSize squared) as
-     * premultiplied RGBA. The corners are cut here once, because clipping every frame is slow.
+     * premultiplied RGBA. The corners are cut here once, because clipping every frame is slow;
+     * the UI draws its border with the same radius.
      */
     byte[] picture(String name, int bannerWidth, int bannerHeight, int iconSize) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
@@ -152,7 +165,7 @@ public final class HearthActivity extends NativeActivity {
                 banner = packages.getApplicationBanner(name);
             }
             return banner != null
-                    ? render(banner, bannerWidth, bannerHeight, bannerWidth / 15)
+                    ? render(banner, bannerWidth, bannerHeight, bannerWidth * 3 / 80)
                     : render(packages.getApplicationIcon(name), iconSize, iconSize, 0);
         } catch (PackageManager.NameNotFoundException e) {
             return new byte[0];

@@ -1,0 +1,55 @@
+import { Theme } from "theme.slint";
+
+// Covers the screen until a key is pressed or, while `busy`, until the program returns.
+export component Message inherits Rectangle {
+    in property <string> text;
+    in property <bool> busy;
+    property <float> shown: 0;
+    animate shown { duration: 180ms; easing: Theme.ease-out; }
+    init => { shown = 1; }
+    background: Theme.background.with-alpha(0.8 * shown);
+
+    card := Rectangle {
+        y: (parent.height - self.height) / 2 + (1 - root.shown) * 16 * Theme.u;
+        width: 960 * Theme.u;
+        height: message.preferred-height + (root.busy ? 112 : 232) * Theme.u;
+        border-radius: 16 * Theme.u;
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+        background: Theme.surface;
+        opacity: root.shown;
+
+        if !root.busy: Rectangle {
+            x: 56 * Theme.u;
+            y: 56 * Theme.u + 15 * Theme.u;
+            width: 16 * Theme.u;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+        }
+        message := Text {
+            x: (root.busy ? 56 : 96) * Theme.u;
+            y: 56 * Theme.u;
+            width: parent.width - self.x - 56 * Theme.u;
+            text: root.text;
+            color: Theme.text;
+            font-size: 36 * Theme.u;
+            font-weight: 500;
+            wrap: word-wrap;
+        }
+        if !root.busy: Rectangle {
+            x: parent.width - self.width - 56 * Theme.u;
+            y: parent.height - self.height - 48 * Theme.u;
+            width: 160 * Theme.u;
+            height: 72 * Theme.u;
+            border-radius: 12 * Theme.u;
+            background: Theme.ember;
+            Text {
+                text: "OK";
+                color: Theme.on-ember;
+                font-size: 30 * Theme.u;
+                font-weight: 600;
+            }
+        }
+    }
+}

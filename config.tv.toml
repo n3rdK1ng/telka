@@ -1,0 +1,71 @@
+# The home screen for the living-room TV (Android TV 10). To install it, with TV being the
+# device's address:
+#   adb -s $TV push config.tv.toml /sdcard/Android/data/dev.hearth/files/config.toml
+#   adb -s $TV shell am force-stop dev.hearth
+
+# The first row has large tiles.
+[[section]]
+name = "Watch"
+
+# The console's own input wakes it through HDMI-CEC. When the TV does not list it, `port` applies.
+[[section.tile]]
+kind = "input"
+title = "PlayStation 5"
+input = "com.mediatek.tvinput/.hdmi.HDMIInputService/HDMI100004"
+port = 1
+
+# SmartTube
+[[section.tile]]
+kind = "app"
+title = "YouTube"
+package = "org.smarttube.stable"
+
+[[section.tile]]
+kind = "app"
+title = "Spotify"
+package = "com.spotify.tv.android"
+
+# SmartTV Client for Twitch
+[[section.tile]]
+kind = "app"
+title = "Twitch"
+package = "com.fgl27.twitch"
+
+[[section.tile]]
+kind = "app"
+title = "Kick"
+package = "com.kick.mobile"
+
+[[section]]
+name = "More"
+
+[[section.tile]]
+kind = "app"
+title = "Netflix"
+package = "com.netflix.ninja"
+
+[[section.tile]]
+kind = "app"
+title = "Jellyfin"
+package = "org.jellyfin.androidtv"
+
+[[section.tile]]
+kind = "app"
+title = "HBO Max"
+package = "com.wbd.stream"
+
+[[section.tile]]
+kind = "app"
+title = "Apple TV"
+package = "com.apple.atve.androidtv.appletv"
+
+[[section.tile]]
+kind = "app"
+title = "Prime Video"
+package = "com.amazon.amazonvideo.livingroom"
+
+[[section.tile]]
+kind = "settings"
+
+[[section.tile]]
+kind = "apps"

@@ -7,17 +7,23 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The example shipped in the repo doubles as the built-in default. On Android the list of
-/// installed apps, which is always there, is enough.
+/// Used without a config file. On a desktop the example shipped in the repo doubles as this.
 const DEFAULT_CONFIG: &str = if cfg!(target_os = "android") {
-    ""
+    ANDROID_CONFIG
 } else {
     include_str!("../config.example.toml")
 };
 
+const ANDROID_CONFIG: &str = include_str!("../android/config.default.toml");
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Android: leave out tiles for apps and inputs that the TV does not have, instead of
+    /// showing them as missing.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub hide_missing: bool,
     #[serde(default)]
     pub player: Player,
     #[serde(rename = "section", default)]
@@ -98,14 +104,45 @@ pub enum Tile {
         title: String,
         package: String,
     },
+    /// A TV input such as an HDMI port. See `tv_input::choose` for how it is found.
+    Input {
+        title: String,
+        /// The input's Android ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<String>,
+        /// The number of the HDMI port, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        port: Option<u8>,
+    },
+    /// The system settings.
+    Settings {
+        #[serde(default = "settings_title")]
+        title: String,
+    },
+    /// Opens the grid of all other installed apps.
+    Apps {
+        #[serde(default = "apps_title")]
+        title: String,
+    },
+}
+
+fn settings_title() -> String {
+    "Settings".into()
+}
+
+fn apps_title() -> String {
+    "All apps".into()
 }
 
 impl Tile {
     pub fn title(&self) -> &str {
         match self {
-            Tile::Command { title, .. } | Tile::Library { title, .. } | Tile::App { title, .. } => {
-                title
-            }
+            Tile::Command { title, .. }
+            | Tile::Library { title, .. }
+            | Tile::App { title, .. }
+            | Tile::Input { title, .. }
+            | Tile::Settings { title }
+            | Tile::Apps { title } => title,
         }
     }
 }
@@ -122,11 +159,41 @@ impl Config {
             match tile {
                 Tile::Library { path, .. } => *path = expand_home(path, home),
                 Tile::Command { command, args, .. } => expand_command(command, args, home),
-                Tile::App { .. } => {}
+                Tile::App { .. }
+                | Tile::Input { .. }
+                | Tile::Settings { .. }
+                | Tile::Apps { .. } => {}
             }
         }
         expand_command(&mut config.player.command, &mut config.player.args, home);
         Ok(config)
+    }
+
+    /// Adds the tiles for all apps and the settings if the config has none, in a row "More".
+    /// Without them nobody could open other apps, or change the launcher back.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn add_system_tiles(&mut self) {
+        let has = |wanted: fn(&Tile) -> bool| {
+            let mut tiles = self.sections.iter().flat_map(|s| &s.tiles);
+            tiles.any(wanted)
+        };
+        let mut added = Vec::new();
+        if !has(|tile| matches!(tile, Tile::Settings { .. })) {
+            added.push(Tile::Settings {
+                title: settings_title(),
+            });
+        }
+        if !has(|tile| matches!(tile, Tile::Apps { .. })) {
+            added.push(Tile::Apps {
+                title: apps_title(),
+            });
+        }
+        if !added.is_empty() {
+            self.sections.push(Section {
+                name: "More".into(),
+                tiles: added,
+            });
+        }
     }
 
     fn builtin(home: Option<&Path>) -> Self {
@@ -304,15 +371,76 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_remote_and_hidden_apps() {
-        let tile = "[[section]]\nname='A'\n[[section.tile]]\nkind='app'\ntitle='T'\npackage='t'\n";
-        assert_eq!(parse(tile).unwrap().remote, Remote::default());
-        let text = format!("hidden = ['a.b']\n[remote]\nport = 9000\nyoutube_app = 'y'\n{tile}");
-        let config = parse(&text).unwrap();
-        assert_eq!(config.hidden, ["a.b"]);
-        assert!(config.remote.enabled);
-        assert_eq!(config.remote.port, 9000);
-        assert_eq!(config.remote.youtube_app.as_deref(), Some("y"));
+    fn parses_inputs_settings_and_all_apps() {
+        let text = "[[section]]\nname='A'
+            [[section.tile]]\nkind='input'\ntitle='PlayStation 5'\ninput='tv/.Hdmi/HDMI100004'\nport=1
+            [[section.tile]]\nkind='input'\ntitle='HDMI 2'\nport=2
+            [[section.tile]]\nkind='settings'
+            [[section.tile]]\nkind='apps'\ntitle='Vše'\n";
+        let tiles = [
+            Tile::Input {
+                title: "PlayStation 5".into(),
+                input: Some("tv/.Hdmi/HDMI100004".into()),
+                port: Some(1),
+            },
+            Tile::Input {
+                title: "HDMI 2".into(),
+                input: None,
+                port: Some(2),
+            },
+            Tile::Settings {
+                title: "Settings".into(),
+            },
+            Tile::Apps {
+                title: "Vše".into(),
+            },
+        ];
+        assert_eq!(parse(text).unwrap().sections[0].tiles, tiles);
+        assert!(parse(&text.replace("port=2", "prot=2")).is_err());
+        assert!(parse(&text.replace("port=2", "port=-2")).is_err());
+    }
+
+    #[test]
+    fn the_configs_for_android_tv_are_valid_and_complete() {
+        for (text, hide_missing) in [
+            (ANDROID_CONFIG, true),
+            (include_str!("../config.tv.toml"), false),
+        ] {
+            let mut config = parse(text).unwrap();
+            assert_eq!(config.hide_missing, hide_missing);
+            assert_eq!(config.sections.len(), 2);
+            let before = config.clone();
+            config.add_system_tiles();
+            assert_eq!(config, before);
+        }
+        let config = parse(include_str!("../config.tv.toml")).unwrap();
+        let titles = |row: usize| -> Vec<&str> {
+            let tiles = config.sections[row].tiles.iter();
+            tiles.map(Tile::title).collect()
+        };
+        assert_eq!(
+            titles(0),
+            ["PlayStation 5", "YouTube", "Spotify", "Twitch", "Kick"]
+        );
+        assert_eq!(titles(1).last(), Some(&"All apps"));
+    }
+
+    #[test]
+    fn settings_and_all_apps_cannot_be_lost() {
+        let app = "[[section]]\nname='A'\n[[section.tile]]\nkind='app'\ntitle='T'\npackage='t'\n";
+        let mut config = parse(app).unwrap();
+        config.add_system_tiles();
+        assert_eq!(config.sections[1].name, "More");
+        assert_eq!(config.sections[1].tiles.len(), 2);
+
+        let mut config = parse(&format!("{app}[[section.tile]]\nkind='settings'\n")).unwrap();
+        config.add_system_tiles();
+        assert_eq!(
+            config.sections[1].tiles,
+            [Tile::Apps {
+                title: "All apps".into()
+            }]
+        );
     }
 
     #[test]

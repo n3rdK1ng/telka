@@ -1,11 +1,10 @@
 # hearth
 
-A TV launcher driven by a remote or keyboard: rows of tiles that start programs or browse
-folders of videos. It connects to nothing on the network; on Android TV it can be controlled from a
-phone on the same network. Written in Rust with [Slint](https://slint.dev);
+A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
+browse folders of videos. It sends nothing over the network. Written in Rust with [Slint](https://slint.dev);
 videos play in [mpv](https://mpv.io).
 
-![Home screen](docs/home.png)
+![Home screen](docs/tv-home.png)
 
 | Key | Action |
 | --- | --- |
@@ -52,7 +51,7 @@ for testing.
 command = "mpv"
 args = ["--hwdec=auto"]
 
-[[section]]              # one row
+[[section]]              # one row; the first one has large tiles and shows no name
 name = "Apps"
 
 [[section.tile]]
@@ -62,7 +61,7 @@ command = "cage"
 args = ["--", "chromium", "--kiosk", "https://example.com"]
 
 [[section]]
-name = "Library"
+name = "More"
 
 [[section.tile]]
 kind = "library"         # browses folders, mkv, mp4, avi, mov, webm and m4v
@@ -103,13 +102,21 @@ Both commands must be repeated after a reboot.
 
 ## Android TV
 
-hearth can replace the home screen of an Android TV. Below the configured rows it shows all
-installed apps, with their banner or icon, and the system settings.
+hearth can replace the home screen of an Android TV. The first row holds up to five large tiles
+without scrolling, the rows below up to seven small ones. Apps show their banner or icon.
+"All apps" opens a grid of the other installed apps, without entries such as setup wizards and
+disclaimers that TV makers list as apps ([`src/all_apps.rs`](src/all_apps.rs)).
 
-![Home screen on Android](docs/android-home.png)
+| | |
+| --- | --- |
+| ![Home, first tile focused](docs/tv-home.png) | ![Home, a small tile focused](docs/tv-more.png) |
+| ![All apps](docs/tv-apps.png) | ![Folder browser](docs/tv-folder.png) |
 
-**Tested on arm64 phone emulators (API 29 and 34) at 1080p. The 32-bit ARM build has run on one
-Android 10 TV, but not yet with the phone remote.**
+These are from a desktop with [made-up banners](demo/README.md).
+
+**Tested only on arm64 phone emulators (Android 10 and 14) at 1080p, never on a TV. The 32-bit ARM
+build has been linked but never run. Switching to an input has not been tried, because the emulators
+have none.**
 
 ### Build
 
@@ -156,22 +163,46 @@ adb -s $TV uninstall dev.hearth
 
 ### Configure
 
-Optional. The format is the same, plus a tile for an app:
+Optional. Without a config, hearth shows whichever well-known apps the TV has
+([`android/config.default.toml`](android/config.default.toml)). [`config.tv.toml`](config.tv.toml)
+is a complete example for one TV. The format is the same as above, plus these tiles:
 
 ```toml
 [[section]]
 name = "Favourites"
 
 [[section.tile]]
+kind = "input"           # switches the TV to an input
+title = "PlayStation 5"
+input = "com.example.tvinput/.HdmiService/HDMI100004"   # optional
+port = 1                 # optional
+
+[[section.tile]]
 kind = "app"
 title = "VLC"
 package = "org.videolan.vlc"
+
+[[section]]
+name = "More"
+
+[[section.tile]]
+kind = "settings"        # the system settings; `title` is optional
+
+[[section.tile]]
+kind = "apps"            # the grid of all other apps; `title` is optional
 
 [[section.tile]]
 kind = "library"
 title = "Films"
 path = "~/Movies"        # ~ is /storage/emulated/0; a USB drive is /storage/XXXX-XXXX
 ```
+
+- An `input` tile opens the input with that Android ID, else the one that the TV labels like
+  `title`, else HDMI port number `port`. `adb shell dumpsys tv_input` lists the IDs.
+- An app or input that the TV does not have is dimmed. `hide_missing = true` at the top of the file
+  leaves it out instead.
+- If a config has no `settings` or `apps` tile, hearth adds it in a last row, so that both can
+  always be reached.
 
 Start hearth once, so that its folder exists, then:
 
@@ -259,13 +290,17 @@ inputs a TV reports whenever the page asks for them.
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
-- HDMI inputs are only on the phone remote. There is no search and there are no recommendations.
-- The phone remote cannot move the cursor in other apps or type into them.
+- There is no search and there are no recommendations.
+- Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
+  one.
 - A changed icon appears after hearth restarts.
 - Slint has only its Skia renderer on Android, which is most of the APK's size.
 
 ## Known limits
 
+- The interface is in English, the date included.
 - Under KMS, holding a button does not repeat, because Slint's libinput backend does not repeat keys.
+- The font is Geist under the [SIL Open Font License](ui/fonts/OFL.txt), cut down to Latin letters
+  (50 KB). Other scripts fall back to a system font.
 - Slint is licensed under GPLv3, a royalty-free license or a commercial one. Check that before
   distributing binaries.

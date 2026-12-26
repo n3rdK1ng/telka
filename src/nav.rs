@@ -13,6 +13,9 @@ use crate::library::Entry;
 /// How many list entries Left and Right skip.
 const PAGE: usize = 8;
 
+/// Tiles per line in the grid of all apps. The UI lays the grid out by this number.
+pub const GRID_COLUMNS: usize = 6;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// List this directory and pass the result to [`Nav::listing_ready`].
@@ -39,13 +42,27 @@ pub enum Job {
         title: String,
         package: String,
     },
+    /// Switch the TV to an input. See `tv_input::choose`.
+    Input {
+        title: String,
+        input: Option<String>,
+        port: Option<u8>,
+    },
+    /// The system settings.
+    Settings {
+        title: String,
+    },
 }
 
 impl Job {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn title(&self) -> &str {
         match self {
-            Job::Command { title, .. } | Job::Play { title, .. } | Job::App { title, .. } => title,
+            Job::Command { title, .. }
+            | Job::Play { title, .. }
+            | Job::App { title, .. }
+            | Job::Input { title, .. }
+            | Job::Settings { title } => title,
         }
     }
 }
@@ -102,6 +119,9 @@ pub struct Snapshot {
     rows: Vec<SavedRow>,
     #[serde(default)]
     levels: Vec<SavedLevel>,
+    /// The focused tile of the grid of all apps, if that was open.
+    #[serde(default)]
+    grid: Option<Tile>,
 }
 
 /// Holds the tile itself, because the rows may be different when it is restored.
@@ -119,8 +139,21 @@ struct SavedLevel {
     focused: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    /// The grid of all apps.
+    Apps,
+    Folder,
+}
+
 pub struct Nav {
     sections: Vec<Section>,
+    /// What the grid of all apps holds, whether or not it is open.
+    apps: Vec<Tile>,
+    /// The focused tile of the grid while it is open. It opens no folders, so either this or
+    /// `levels` is in use.
+    grid: Option<usize>,
     row: usize,
     /// The focused column of every row.
     columns: Vec<usize>,
@@ -137,6 +170,8 @@ impl Nav {
         let columns = vec![0; sections.len()];
         Self {
             sections,
+            apps: Vec::new(),
+            grid: None,
             row: 0,
             columns,
             levels: Vec::new(),
@@ -159,6 +194,38 @@ impl Nav {
         let (row, rows) = (self.row, self.saved_rows());
         self.sections = sections;
         self.focus_rows(row, &rows);
+    }
+
+    pub fn screen(&self) -> Screen {
+        match (self.levels.is_empty(), self.grid) {
+            (false, _) => Screen::Folder,
+            (true, Some(_)) => Screen::Apps,
+            (true, None) => Screen::Home,
+        }
+    }
+
+    /// How many times Back works before the home screen shows.
+    pub fn depth(&self) -> usize {
+        self.levels.len() + usize::from(self.grid.is_some())
+    }
+
+    pub fn apps(&self) -> &[Tile] {
+        &self.apps
+    }
+
+    pub fn grid_focus(&self) -> usize {
+        self.grid.unwrap_or(0)
+    }
+
+    /// Swaps the tiles of the grid. Focus stays on the same app if it is still there.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_apps(&mut self, apps: Vec<Tile>) {
+        if let Some(focus) = self.grid {
+            let focused = self.apps.get(focus);
+            let found = apps.iter().position(|tile| Some(tile) == focused);
+            self.grid = Some(found.unwrap_or(focus.min(apps.len().saturating_sub(1))));
+        }
+        self.apps = apps;
     }
 
     fn saved_rows(&self) -> Vec<SavedRow> {
@@ -232,10 +299,10 @@ impl Nav {
         if self.notice.take().is_some() {
             return None;
         }
-        if self.levels.is_empty() {
-            self.handle_home(action)
-        } else {
-            self.handle_browser(action)
+        match self.screen() {
+            Screen::Home => self.handle_home(action),
+            Screen::Apps => self.handle_grid(action),
+            Screen::Folder => self.handle_browser(action),
         }
     }
 
@@ -248,21 +315,8 @@ impl Nav {
             Action::Left => *column = column.saturating_sub(1),
             Action::Right => *column = (*column + 1).min(last_column),
             Action::Select => {
-                return match self.sections[self.row].tiles[*column].clone() {
-                    Tile::Command {
-                        title,
-                        command,
-                        args,
-                    } => Some(Effect::Launch(Job::Command {
-                        title,
-                        command,
-                        args,
-                    })),
-                    Tile::App { title, package } => {
-                        Some(Effect::Launch(Job::App { title, package }))
-                    }
-                    Tile::Library { title, path } => Some(self.open(title, path)),
-                };
+                let tile = self.sections[self.row].tiles[*column].clone();
+                return self.select(tile);
             }
             Action::Back => {}
             Action::Home => {
@@ -271,6 +325,51 @@ impl Nav {
             }
         }
         None
+    }
+
+    fn handle_grid(&mut self, action: Action) -> Option<Effect> {
+        let focus = self.grid.as_mut()?;
+        let last = self.apps.len().saturating_sub(1);
+        let column = *focus % GRID_COLUMNS;
+        match action {
+            Action::Up if *focus >= GRID_COLUMNS => *focus -= GRID_COLUMNS,
+            // The last line may be too short to have a tile right below.
+            Action::Down if *focus / GRID_COLUMNS < last / GRID_COLUMNS => {
+                *focus = (*focus + GRID_COLUMNS).min(last);
+            }
+            Action::Left if column > 0 => *focus -= 1,
+            Action::Right if column + 1 < GRID_COLUMNS => *focus = (*focus + 1).min(last),
+            Action::Up | Action::Down | Action::Left | Action::Right => {}
+            Action::Select => {
+                let tile = self.apps.get(*focus)?.clone();
+                return self.select(tile);
+            }
+            Action::Back | Action::Home => self.grid = None,
+        }
+        None
+    }
+
+    fn select(&mut self, tile: Tile) -> Option<Effect> {
+        let job = match tile {
+            Tile::Library { title, path } => return Some(self.open(title, path)),
+            Tile::Apps { .. } => {
+                self.grid = Some(0);
+                return None;
+            }
+            Tile::Command {
+                title,
+                command,
+                args,
+            } => Job::Command {
+                title,
+                command,
+                args,
+            },
+            Tile::App { title, package } => Job::App { title, package },
+            Tile::Input { title, input, port } => Job::Input { title, input, port },
+            Tile::Settings { title } => Job::Settings { title },
+        };
+        Some(Effect::Launch(job))
     }
 
     fn handle_browser(&mut self, action: Action) -> Option<Effect> {
@@ -341,6 +440,7 @@ impl Nav {
         Snapshot {
             row: self.row,
             rows: self.saved_rows(),
+            grid: self.grid.and_then(|focus| self.apps.get(focus).cloned()),
             levels: self
                 .levels
                 .iter()
@@ -357,6 +457,9 @@ impl Nav {
     #[must_use]
     pub fn restore(&mut self, snapshot: Snapshot) -> Option<Effect> {
         self.focus_rows(snapshot.row, &snapshot.rows);
+        self.grid = snapshot
+            .grid
+            .map(|tile| self.apps.iter().position(|t| *t == tile).unwrap_or(0));
         self.levels = snapshot
             .levels
             .into_iter()
@@ -651,6 +754,144 @@ pub mod tests {
             package: "org.videolan.vlc".into(),
         };
         assert_eq!(nav.handle(Select), Some(Effect::Launch(job)));
+    }
+
+    fn app(index: usize) -> Tile {
+        Tile::App {
+            title: format!("App {index}"),
+            package: format!("app.{index}"),
+        }
+    }
+
+    /// The layout of a TV: five large tiles, then "More", which ends with the grid of all apps.
+    fn tv(apps: usize) -> Nav {
+        let mut more: Vec<Tile> = (0..3).map(app).collect();
+        more.push(Tile::Settings {
+            title: "Settings".into(),
+        });
+        more.push(Tile::Apps {
+            title: "All apps".into(),
+        });
+        let mut nav = Nav::new(vec![
+            Section {
+                name: "Watch".into(),
+                tiles: (10..15).map(app).collect(),
+            },
+            Section {
+                name: "More".into(),
+                tiles: more,
+            },
+        ]);
+        nav.set_apps((20..20 + apps).map(app).collect());
+        nav
+    }
+
+    fn open_grid(nav: &mut Nav) {
+        assert_eq!(
+            press(nav, &[Down, Right, Right, Right, Right, Select]),
+            None
+        );
+        assert_eq!((nav.screen(), nav.depth()), (Screen::Apps, 1));
+    }
+
+    #[test]
+    fn moves_between_the_large_row_more_and_the_grid() {
+        let mut nav = tv(14);
+        press(&mut nav, &[Right, Right]);
+        open_grid(&mut nav);
+        assert_eq!(nav.grid_focus(), 0);
+        press(&mut nav, &[Back]);
+        // Back on the tile that opened it; the large row remembers its own.
+        assert_eq!((nav.screen(), nav.row()), (Screen::Home, 1));
+        assert_eq!(nav.columns(), [2, 4]);
+        press(&mut nav, &[Up]);
+        assert_eq!(nav.row(), 0);
+        press(&mut nav, &[Down, Select, Home]);
+        assert_eq!((nav.screen(), nav.row()), (Screen::Home, 1));
+        press(&mut nav, &[Home]);
+        assert_eq!((nav.row(), nav.columns()), (0, &[0, 0][..]));
+    }
+
+    #[test]
+    fn grid_focus_stops_at_edges_and_reaches_a_short_last_line() {
+        // Two full lines and a last one with two tiles.
+        let mut nav = tv(14);
+        open_grid(&mut nav);
+        press(&mut nav, &[Up, Left]);
+        assert_eq!(nav.grid_focus(), 0);
+        press(&mut nav, &[Right; 9]);
+        assert_eq!(nav.grid_focus(), 5);
+        press(&mut nav, &[Down]);
+        assert_eq!(nav.grid_focus(), 11);
+        press(&mut nav, &[Down]);
+        assert_eq!(nav.grid_focus(), 13);
+        press(&mut nav, &[Down, Right]);
+        assert_eq!(nav.grid_focus(), 13);
+        press(&mut nav, &[Up, Left]);
+        assert_eq!(nav.grid_focus(), 6);
+        let job = Job::App {
+            title: "App 26".into(),
+            package: "app.26".into(),
+        };
+        assert_eq!(press(&mut nav, &[Select]), Some(Effect::Launch(job)));
+        assert_eq!(nav.screen(), Screen::Apps);
+    }
+
+    #[test]
+    fn an_empty_grid_opens_and_closes() {
+        let mut nav = tv(0);
+        open_grid(&mut nav);
+        assert_eq!(press(&mut nav, &[Down, Right, Up, Left, Select]), None);
+        assert_eq!(nav.grid_focus(), 0);
+        press(&mut nav, &[Back]);
+        assert_eq!(nav.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn the_grid_keeps_its_focused_app() {
+        let mut nav = tv(14);
+        open_grid(&mut nav);
+        press(&mut nav, &[Down, Right]);
+        let text = toml::to_string(&nav.snapshot()).unwrap();
+
+        nav.set_apps((22..30).map(app).collect());
+        assert_eq!(nav.grid_focus(), 5);
+        nav.set_apps(vec![app(1), app(2)]);
+        assert_eq!(nav.grid_focus(), 1);
+
+        let mut nav = tv(14);
+        assert_eq!(nav.restore(toml::from_str(&text).unwrap()), None);
+        assert_eq!((nav.screen(), nav.grid_focus()), (Screen::Apps, 7));
+    }
+
+    #[test]
+    fn inputs_and_settings_are_launched() {
+        let mut nav = Nav::new(vec![Section {
+            name: "TV".into(),
+            tiles: vec![
+                Tile::Input {
+                    title: "PlayStation 5".into(),
+                    input: None,
+                    port: Some(1),
+                },
+                Tile::Settings {
+                    title: "Settings".into(),
+                },
+            ],
+        }]);
+        let input = Job::Input {
+            title: "PlayStation 5".into(),
+            input: None,
+            port: Some(1),
+        };
+        assert_eq!(nav.handle(Select), Some(Effect::Launch(input)));
+        let settings = Job::Settings {
+            title: "Settings".into(),
+        };
+        assert_eq!(
+            press(&mut nav, &[Right, Select]),
+            Some(Effect::Launch(settings))
+        );
     }
 
     /// A place other than the default: the last tile of the first row, and an open folder.

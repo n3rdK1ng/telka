@@ -1,0 +1,25 @@
+org.smarttube.stable	SmartTube
+com.spotify.tv.android	Spotify
+com.fgl27.twitch	SmartTV Twitch
+com.kick.mobile	Kick
+com.netflix.ninja	Netflix
+org.jellyfin.androidtv	Jellyfin
+com.wbd.stream	HBO Max
+com.apple.atve.androidtv.appletv	Apple TV
+com.google.android.youtube.tv	YouTube
+tv.twitch.android.app	Twitch
+org.videolan.vlc	VLC
+org.xbmc.kodi	Kodi
+cz.ceskatelevize.ivysilani	iVysílání
+cz.voyo	Voyo
+cz.o2.tv	O2 TV
+com.plexapp.android	Plex
+com.google.android.videos	Google TV
+com.android.vending	Play Store
+com.google.android.play.games	Play Games
+com.smartdevice.livetv	Live TV
+com.smartdevice.media	Přehrávač médií z úložiště USB
+org.mozilla.tv.firefox	Firefox
+com.f1.tv	F1 TV
+com.maker.disclaimer	Disclaimer
+com.maker.tvcustomizer	Customizer

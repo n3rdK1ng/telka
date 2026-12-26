@@ -1,0 +1,255 @@
+import { Theme } from "theme.slint";
+import { Glyph, Icon } from "glyph.slint";
+
+export struct TileData {
+    title: string,
+    // Empty, a square icon, or a wider banner that fills the tile.
+    picture: image,
+    // Drawn while there is no picture.
+    glyph: Glyph,
+    // Why the tile cannot be opened, e.g. "Not installed". Empty if it can.
+    missing: string,
+}
+
+export struct RowData {
+    title: string,
+    tiles: [TileData],
+}
+
+// The picture with its title below. The element has the size of the picture.
+component Tile inherits Rectangle {
+    in property <TileData> data;
+    in property <bool> focused;
+    in property <bool> pressed;
+    // Quieter: for everything outside the first row.
+    in property <bool> small;
+    // From 0 to 1 while the tile appears for the first time.
+    in property <float> appear: 1;
+    property <bool> has-picture: data.picture.width > 0;
+    property <bool> has-banner: data.picture.width > data.picture.height;
+    // Banners arrive with corners cut to this radius.
+    property <length> radius: self.width * 0.0375;
+    property <length> ring: (small ? 6 : 8) * Theme.u;
+
+    Rectangle {
+        y: (1 - root.appear) * 20 * Theme.u;
+        opacity: root.appear;
+
+        art := Rectangle {
+            transform-scale: root.focused ? (root.pressed ? 0.98 : 1.05) : 1;
+            animate transform-scale { duration: Theme.quick; easing: Theme.ease-out; }
+
+            if !root.has-banner: Rectangle {
+                border-radius: root.radius;
+                background: root.focused ? Theme.raised : Theme.surface;
+                animate background { duration: Theme.quick; }
+            }
+            if root.has-picture: Image {
+                property <float> loaded: 0;
+                animate loaded { duration: 200ms; easing: Theme.ease-out; }
+                init => { loaded = 1; }
+                width: root.has-banner ? parent.width : self.height;
+                height: root.has-banner ? parent.height : parent.height * 0.53;
+                source: root.data.picture;
+                property <float> light: root.data.missing != "" ? 0.25 : root.focused ? 1 : root.small ? 0.74 : 0.86;
+                animate light { duration: Theme.quick; }
+                opacity: loaded * light;
+            }
+            if !root.has-picture && root.data.glyph != Glyph.none: Icon {
+                width: (root.small ? 52 : 84) * Theme.u;
+                height: self.width;
+                glyph: root.data.glyph;
+                ink: root.focused ? Theme.text : root.data.missing != "" ? Theme.line : Theme.muted;
+                animate ink { duration: Theme.quick; }
+            }
+            Rectangle {
+                border-radius: root.radius;
+                border-width: 1 * Theme.u;
+                border-color: Theme.line;
+            }
+            Rectangle {
+                x: -root.ring;
+                y: -root.ring;
+                width: parent.width + 2 * root.ring;
+                height: parent.height + 2 * root.ring;
+                border-radius: root.radius + root.ring;
+                border-width: (root.small ? 3 : 4) * Theme.u;
+                border-color: Theme.text;
+                opacity: root.focused ? 1 : 0;
+                // The ring must be there at once, but may leave slowly.
+                animate opacity { duration: root.focused ? 60ms : Theme.quick; }
+            }
+        }
+
+        Text {
+            y: parent.height + (root.small ? 16 : 22) * Theme.u;
+            width: parent.width;
+            text: root.data.title;
+            color: root.focused ? Theme.text : root.small || root.data.missing != "" ? Theme.faint : Theme.muted;
+            animate color { duration: Theme.quick; }
+            font-size: (root.small ? 24 : 30) * Theme.u;
+            font-weight: 500;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.data.missing != "": Text {
+            y: parent.height + (root.small ? 48 : 62) * Theme.u;
+            width: parent.width;
+            text: root.data.missing;
+            color: Theme.faint;
+            font-size: (root.small ? 22 : 24) * Theme.u;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <RowData> data;
+    in property <int> focused-column;
+    in property <bool> active;
+    in property <bool> pressed;
+    in property <bool> small;
+    in property <duration> age;
+    // Exactly five large or seven small tiles fit between the margins.
+    out property <length> tile-width: (small ? 228 : 320) * Theme.u;
+    out property <length> tile-height: (small ? 128 : 180) * Theme.u;
+    property <length> gap: (small ? 22 : 32) * Theme.u;
+    property <length> pitch: tile-width + gap;
+    // Keeps the focused tile leftmost until the row's end is visible.
+    property <length> scroll: max(0px, min(focused-column * pitch,
+        data.tiles.length * pitch - gap - (root.width - 2 * Theme.margin)));
+    animate scroll { duration: 180ms; easing: Theme.ease-out; }
+    out property <length> focus-x: Theme.margin + focused-column * pitch - scroll + tile-width / 2;
+
+    if root.small: Text {
+        x: Theme.margin;
+        y: 0px;
+        text: root.data.title;
+        color: root.active ? Theme.text : Theme.faint;
+        animate color { duration: Theme.quick; }
+        font-size: 28 * Theme.u;
+        font-weight: 500;
+        opacity: Theme.eased((root.age - 150ms) / 300ms);
+    }
+
+    for tile[column] in root.data.tiles: Tile {
+        x: Theme.margin + column * root.pitch - root.scroll;
+        y: 56 * Theme.u;
+        width: root.tile-width;
+        height: root.tile-height;
+        data: tile;
+        small: root.small;
+        focused: root.active && column == root.focused-column;
+        pressed: root.pressed;
+        appear: Theme.eased((root.age - (column + (root.small ? 3 : 0)) * 35ms) / 320ms);
+    }
+}
+
+// The clock, one row of large tiles, and below it rows of small ones.
+export component Home inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <[int]> focused-columns;
+    in property <int> focused-row;
+    in property <bool> pressed;
+    in property <string> clock;
+    in property <string> date;
+    // Since the home screen was first shown.
+    in property <duration> age;
+
+    pure function row-y(index: int) -> length {
+        return (index == 0 ? 364 : 756 + (index - 1) * 300) * Theme.u;
+    }
+    // Scrolls only as far as the focused row and its labels need.
+    property <length> scroll: max(0px, row-y(focused-row) + (focused-row == 0 ? 280 : 240) * Theme.u
+        - (root.height - Theme.safe-bottom));
+    animate scroll { duration: 180ms; easing: Theme.ease-out; }
+
+    // Where the focused tile is.
+    out property <length> focus-x;
+    out property <length> focus-y: row-y(focused-row) - scroll + 130 * Theme.u;
+
+    Text {
+        x: Theme.margin - 6 * Theme.u;
+        y: 76 * Theme.u - root.scroll;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 128 * Theme.u;
+        font-weight: 600;
+        letter-spacing: -5 * Theme.u;
+    }
+    Text {
+        x: Theme.margin;
+        y: 236 * Theme.u - root.scroll;
+        text: root.date;
+        color: Theme.muted;
+        font-size: 32 * Theme.u;
+    }
+
+    for row[index] in root.rows: Row {
+        x: 0px;
+        y: root.row-y(index) - root.scroll;
+        width: root.width;
+        height: 300 * Theme.u;
+        // Otherwise the next row's title would be cut in half at the lower edge.
+        visible: self.y < root.height - 100 * Theme.u;
+        data: row;
+        small: index > 0;
+        focused-column: root.focused-columns[index];
+        active: index == root.focused-row;
+        pressed: root.pressed;
+        age: root.age;
+        property <length> tracked: self.active ? self.focus-x : 0px;
+        changed tracked => { if (self.active) { root.focus-x = self.focus-x; } }
+        init => { if (self.active) { root.focus-x = self.focus-x; } }
+    }
+}
+
+export component AppGrid inherits Rectangle {
+    in property <[TileData]> tiles;
+    in property <int> focused-tile;
+    in property <int> columns;
+    in property <bool> pressed;
+    property <length> gap: 24 * Theme.u;
+    property <length> tile-width: (root.width - 2 * Theme.margin - (columns - 1) * gap) / columns;
+    property <length> tile-height: 150 * Theme.u;
+    property <length> pitch-x: tile-width + gap;
+    property <length> pitch-y: 236 * Theme.u;
+    property <int> line: floor(focused-tile / columns);
+    property <int> last-line: floor((tiles.length - 1) / columns);
+    // Focus stays on the second line, except near both ends.
+    property <int> top-line: max(0, min(line - 1, last-line - 2));
+    property <length> scroll: top-line * pitch-y;
+    animate scroll { duration: 180ms; easing: Theme.ease-out; }
+    // Room for the focus ring below the edge that cuts lines off.
+    property <length> inset: 32 * Theme.u;
+    clip: true;
+
+    out property <length> focus-x: Theme.margin + mod(focused-tile, columns) * pitch-x + tile-width / 2;
+    out property <length> focus-y: root.y + inset + (line - top-line) * pitch-y + tile-height / 2;
+
+    for tile[index] in root.tiles: Rectangle {
+        property <int> own-line: floor(index / root.columns);
+        x: Theme.margin + mod(index, root.columns) * root.pitch-x;
+        y: root.inset + self.own-line * root.pitch-y - root.scroll;
+        width: root.tile-width;
+        height: root.tile-height;
+        // Lines further away are not instantiated.
+        if abs(self.own-line - root.line) <= 5: Tile {
+            width: 100%;
+            height: 100%;
+            data: tile;
+            small: true;
+            focused: index == root.focused-tile;
+            pressed: root.pressed;
+        }
+    }
+
+    if root.tiles.length == 0: Text {
+        x: Theme.margin;
+        y: root.inset;
+        text: "Every installed app is already on the home screen.";
+        color: Theme.muted;
+        font-size: 36 * Theme.u;
+    }
+}
