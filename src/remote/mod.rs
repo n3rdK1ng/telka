@@ -246,8 +246,13 @@ impl Server {
                 "application/manifest+json",
                 include_bytes!("web/manifest.webmanifest"),
             ),
-            "/icon-180.png" => ("image/png", include_bytes!("web/icon-180.png")),
+            "/favicon.svg" => ("image/svg+xml", include_bytes!("web/favicon.svg")),
+            "/favicon.ico" => ("image/x-icon", include_bytes!("web/favicon.ico")),
+            "/apple-touch-icon.png" => ("image/png", include_bytes!("web/apple-touch-icon.png")),
+            "/icon-192.png" => ("image/png", include_bytes!("web/icon-192.png")),
             "/icon-512.png" => ("image/png", include_bytes!("web/icon-512.png")),
+            "/icon-maskable-192.png" => ("image/png", include_bytes!("web/icon-maskable-192.png")),
+            "/icon-maskable-512.png" => ("image/png", include_bytes!("web/icon-maskable-512.png")),
             _ => return Response::error(404, "There is nothing here."),
         };
         let mut response = Response::new(200, content_type, body)

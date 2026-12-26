@@ -5,20 +5,26 @@
 <title>telka</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
+<meta name="description" content="Remote control for telka on the TV">
+<!-- The page is dark in both colour schemes. -->
 <meta name="theme-color" content="#0a0a0a">
+<meta name="application-name" content="telka">
+<meta name="format-detection" content="telephone=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="telka">
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" href="/icon-180.png">
-<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 
 <!-- Icons are drawn on a 24 px grid. Playback icons are filled, the others are strokes. -->
 <svg hidden>
+  <symbol id="i-telka" viewBox="0 0 16 14"><path d="M3 0h3v11h10v3H3V6H0V3h3zM8 3h8v6H8z"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></symbol>
@@ -46,7 +52,7 @@
 
 <main id="pair" hidden>
   <div class="pair-body">
-    <img src="/icon-180.png" width="48" height="48" alt="">
+    <svg class="filled mark" role="img" aria-label="telka"><use href="#i-telka"/></svg>
     <h1>Enter the code shown on the TV</h1>
     <p id="pair-text">Asking the TV for a code</p>
     <label class="otp">
@@ -60,7 +66,7 @@
 
 <div id="app" hidden>
   <header>
-    <h1>telka</h1>
+    <h1 class="logo"><svg class="filled" aria-hidden="true"><use href="#i-telka"/></svg>telka</h1>
     <p id="connection" role="status">Reconnecting</p>
     <button id="power" class="icon-button" hidden><svg><use href="#i-power"/></svg></button>
     <button id="menu-button" class="icon-button" popovertarget="menu" aria-label="More"><svg><use href="#i-more"/></svg></button>

@@ -35,7 +35,7 @@ impl Host for FakeTv {
         Ok(())
     }
     fn icon(&self, _: &str) -> Option<Vec<u8>> {
-        Some(include_bytes!("web/icon-180.png").to_vec())
+        Some(include_bytes!("web/icon-192.png").to_vec())
     }
     fn launch(&self, package: &str) -> Result<(), String> {
         self.log(format!("launch {package}"));
@@ -206,8 +206,10 @@ impl Fixture {
             self.port,
             body.len()
         ));
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        // Pictures are not text.
+        let answer = String::from_utf8_lossy(&answer);
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
         Answer {
             status: head.split(' ').nth(1).unwrap().parse().unwrap(),
@@ -255,6 +257,32 @@ fn nothing_but_the_page_works_without_pairing() {
     }
     assert_eq!(tv.send("GET", "/api/power", "", "").status, 401);
     assert!(lock(&tv.log).is_empty());
+}
+
+#[test]
+fn every_icon_of_the_page_is_served() {
+    let tv = Fixture::new();
+    let manifest = include_str!("web/manifest.webmanifest");
+    let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    let mut icons: Vec<_> = manifest["icons"].as_array().unwrap().iter().collect();
+    let linked = [
+        json!({ "src": "/favicon.svg", "type": "image/svg+xml" }),
+        json!({ "src": "/favicon.ico", "type": "image/x-icon" }),
+        json!({ "src": "/apple-touch-icon.png", "type": "image/png" }),
+    ];
+    icons.extend(&linked);
+    let page = include_str!("web/index.html");
+    for icon in &linked {
+        let href = format!("href={}", icon["src"]);
+        assert!(page.contains(&href), "{href}");
+    }
+    for icon in icons {
+        let path = icon["src"].as_str().unwrap();
+        let answer = tv.send("GET", path, "", "");
+        assert_eq!(answer.status, 200, "{path}");
+        let content_type = format!("Content-Type: {}\r\n", icon["type"].as_str().unwrap());
+        assert!(answer.head.contains(&content_type), "{path}");
+    }
 }
 
 #[test]
