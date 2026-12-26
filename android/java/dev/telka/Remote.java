@@ -11,6 +11,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -25,6 +27,7 @@ import android.media.tv.TvInputManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -46,6 +49,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -63,6 +71,12 @@ final class Remote {
     /** Long enough for Android to turn the screen on, and to keep it on from then by its own rules. */
     private static final long WAKE_MS = 3000;
     private static final long REQUEST_MS = 15000;
+    /** Limits for pictures from other apps. */
+    private static final long ART_MS = 3000;
+    private static final int MAX_ART_BYTES = 4 << 20;
+    private static final int MAX_ART_SIDE = 8192;
+    /** The longer side of what the page gets. */
+    private static final int ART_SIZE = 320;
 
     private static volatile Remote instance;
 
@@ -78,6 +92,8 @@ final class Remote {
     private final Runnable collect = () -> Runtime.getRuntime().gc();
 
     private final Set<String> offers = ConcurrentHashMap.newKeySet();
+    /** Held while a picture of another app is loaded. */
+    private final Semaphore loading = new Semaphore(1);
 
     private volatile boolean foreground = true;
     /** Whether any activity of this app can be seen. */
@@ -396,33 +412,107 @@ final class Remote {
         return uris;
     }
 
-    /** Opens the first picture that another app shares with a content:// address. */
-    private Bitmap sharedArt(MediaMetadata metadata) {
+    /**
+     * Opens the first picture that the app `name` shares with a content:// address. Other apps can make
+     * this slow or large on purpose, so it has a deadline, and there is only one at a time.
+     */
+    private Bitmap sharedArt(String name, MediaMetadata metadata) {
+        List<Uri> own = new ArrayList<>();
         for (String address : artUris(metadata)) {
             Uri uri = Uri.parse(address);
-            if (!"content".equalsIgnoreCase(uri.getScheme())) {
-                continue;
-            }
-            try {
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inJustDecodeBounds = true;
-                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                    BitmapFactory.decodeStream(in, null, options);
-                }
-                options.inJustDecodeBounds = false;
-                // The TV has little memory, and the page shows it small.
-                options.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.max(options.outWidth, options.outHeight) / 320)));
-                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
-                    Bitmap art = BitmapFactory.decodeStream(in, null, options);
-                    if (art != null) {
-                        return art;
-                    }
-                }
-            } catch (IOException | RuntimeException e) {
-                Log.w(TAG, "no picture at a content address: " + e);
+            if (isOwn(name, uri)) {
+                own.add(uri);
             }
         }
+        if (own.isEmpty()) {
+            return null;
+        }
+        CancellationSignal late = new CancellationSignal();
+        FutureTask<Bitmap> task = new FutureTask<>(() -> {
+            for (Uri uri : own) {
+                Bitmap art = late.isCanceled() ? null : decode(uri, late);
+                if (art != null) {
+                    return art;
+                }
+            }
+            return null;
+        });
+        try {
+            if (!loading.tryAcquire(ART_MS, TimeUnit.MILLISECONDS)) {
+                return null;
+            }
+            boolean started = false;
+            try {
+                new Thread(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        // Not at the deadline: one that hangs must not be joined by others.
+                        loading.release();
+                    }
+                }, "art").start();
+                started = true;
+            } finally {
+                if (!started) {
+                    loading.release();
+                }
+            }
+            return task.get(ART_MS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            Log.w(TAG, "the picture of " + name + " takes too long");
+        } catch (ExecutionException | OutOfMemoryError e) {
+            Log.w(TAG, "no picture from " + name + ": " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            late.cancel();
+            task.cancel(true);
+        }
         return null;
+    }
+
+    /**
+     * Whether the address leads to the app that gave it. telka opens it with its own permissions, so
+     * otherwise an app could have telka read what only telka may.
+     */
+    private boolean isOwn(String name, Uri uri) {
+        String authority = uri.getAuthority();
+        if (!"content".equals(uri.getScheme()) || authority == null || authority.contains("@") || name.equals(context.getPackageName())) {
+            return false;
+        }
+        ProviderInfo provider = context.getPackageManager().resolveContentProvider(authority, 0);
+        return provider != null && name.equals(provider.packageName);
+    }
+
+    private Bitmap decode(Uri uri, CancellationSignal late) {
+        try {
+            byte[] bytes;
+            try (AssetFileDescriptor file = context.getContentResolver().openAssetFileDescriptor(uri, "r", late)) {
+                if (file == null) {
+                    return null;
+                }
+                try (InputStream in = file.createInputStream()) {
+                    bytes = LimitedInput.read(in, MAX_ART_BYTES, late::isCanceled);
+                }
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+            if (!isSane(options.outWidth, options.outHeight)) {
+                return null;
+            }
+            options.inJustDecodeBounds = false;
+            // The TV has little memory, and the page shows it small.
+            options.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(options.outWidth, options.outHeight) / ART_SIZE));
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "no picture at a content address: " + e);
+            return null;
+        }
+    }
+
+    private static boolean isSane(int width, int height) {
+        return width > 0 && height > 0 && width <= MAX_ART_SIDE && height <= MAX_ART_SIDE;
     }
 
     /** Logs once per app and set of keys what a session offers. Only names, not what is played. */
@@ -501,18 +591,28 @@ final class Remote {
         MediaController session = session();
         MediaMetadata metadata = session == null ? null : session.getMetadata();
         Bitmap art = art(metadata);
-        if (art == null) {
-            art = sharedArt(metadata);
+        if (art == null && metadata != null) {
+            art = sharedArt(session.getPackageName(), metadata);
         }
-        if (art == null) {
+        return art == null ? new byte[0] : jpeg(art);
+    }
+
+    /** Small, for the page. One at a time, because each may need a lot of memory. */
+    private static synchronized byte[] jpeg(Bitmap art) {
+        try {
+            if (!isSane(art.getWidth(), art.getHeight())) {
+                return new byte[0];
+            }
+            float scale = Math.min(1, (float) ART_SIZE / Math.max(art.getWidth(), art.getHeight()));
+            Bitmap small = Bitmap.createScaledBitmap(art, Math.max(1, Math.round(art.getWidth() * scale)),
+                    Math.max(1, Math.round(art.getHeight() * scale)), true);
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            small.compress(Bitmap.CompressFormat.JPEG, 85, bytes);
+            return bytes.toByteArray();
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "a picture cannot be made smaller: " + e);
             return new byte[0];
         }
-        float scale = Math.min(1, 320f / Math.max(art.getWidth(), art.getHeight()));
-        Bitmap small = Bitmap.createScaledBitmap(art, Math.max(1, Math.round(art.getWidth() * scale)),
-                Math.max(1, Math.round(art.getHeight() * scale)), true);
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        small.compress(Bitmap.CompressFormat.JPEG, 85, bytes);
-        return bytes.toByteArray();
     }
 
     /** Without access to sessions, a media key goes to whatever app Android picks. */
