@@ -279,10 +279,10 @@ adb -s $TV shell am force-stop dev.telka
 
 ### Phone remote
 
-![Remote](docs/remote.png) ![Apps](docs/remote-apps.png)
+![Remote](docs/remote.png) ![Apps](docs/remote-apps.png) ![The TV is off](docs/remote-off.png)
 
 telka serves a web page to phones on the same network: a D-pad and a keyboard, app and HDMI
-input switching, power off, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
+input switching, power, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
 hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`, and a QR
 code of it. Open it and type the code that appears on the TV. "Add to Home Screen" makes it look
@@ -308,15 +308,25 @@ needed once, for all phones. From then on:
   when the TV reports a text field. Not every app reports one, so it can always be tried.
 - The volume buttons act like those of the TV's own remote, which matters for sound over HDMI.
 - An app that does not tell Android what it plays gets the media keys, rewind and fast-forward too.
-- The power button turns the TV off. Turning it on is impossible from the page, because telka sleeps
-  with the TV.
+- The power button turns the TV off.
 
-telka is connected only while a phone has the page open, and for a minute after. Some TVs offer to use
+telka is connected to the service only while a phone has the page open, and for a minute after. Some TVs offer to use
 the phone's keyboard instead of their own for as long as a remote is connected.
 
 telka talks only to this service on the TV itself, on ports 6467 (pairing) and 6466. It remembers the
 service's public key when pairing, and connects to no other later. If the service gets a new key, for
 example because its data was cleared, the page asks to connect again.
+
+**Turning the TV on.** This works if the TV stays on the network while it is off; the setting for that
+is often called "Fast Boot" or "Quick Start". It then only sleeps, and the page says "The TV is off"
+and offers to turn it on. telka tries, in this order, the power key through the TV's remote service if
+that is connected, a wake lock like that of an alarm clock, and a window that turns the screen on. The
+last one needs the first permission below. If the page is unreachable after the TV has been off for a
+while, Android's Doze may have cut telka off from the network. This exempts it:
+
+```sh
+adb -s $TV shell dumpsys deviceidle whitelist +dev.telka
+```
 
 Two permissions can only be granted over adb, once:
 
@@ -346,12 +356,12 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/pair/start` | Shows a code on the TV |
 | `POST /api/pair` | `{"code": "123456"}`, answers `{"token"}` |
 | `POST /api/unpair` | Forgets this phone |
-| `GET /api/state` | What is playing, volume, permissions, whether telka is on screen |
-| `GET /api/events` | The same as server-sent events, whenever it changes |
+| `GET /api/state` | What is playing, volume, permissions, whether telka is on screen, and `power` as below |
+| `GET /api/events` | The same as server-sent events, whenever it changes; an event `alive` every 20 seconds |
 | `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home; `"repeat": true` while it is held. In other apps `"hold": "start"`, then `"end"`, for a long press |
 | `POST /api/text` | `{"delete", "text", "enter"}`, all optional: deletes so many characters, inserts text, presses Enter; in other apps only |
-| `GET /api/power` | `{"state"}`: on, asleep or unknown |
-| `POST /api/power` | `{"on": false}` turns the TV off. `{"on": true}` while it sleeps: 409 with `"state": "asleep", "needs": "wake-helper"` |
+| `GET /api/power` | `{"state"}`: on or asleep, as Android itself reports it |
+| `POST /api/power` | `{"on"}`. Answers once the TV has changed, or after some seconds: `{"state", "via", "ignored"}`. `via` is what did it: system, lock, activity or `null`. For two seconds after a change, a request for the opposite is `ignored`. 409 if the TV cannot be woken, or not be turned off |
 | `POST /api/system/pair/start` | Makes the TV's remote service show its code |
 | `POST /api/system/pair`, `POST /api/system/pair/cancel` | `{"code": "12AB34"}`; takes the code off the screen |
 | `POST /api/front` | Brings telka to the front |
@@ -368,11 +378,13 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/player` | `{"action"}`: play, pause, toggle, stop, seek with `position` in ms, track with `id` |
 
 To work on the page without a TV: `cargo test demo -- --ignored --nocapture`, with
-`TELKA_DEMO_OTHER_APP=1` to see it while another app is on screen. `android/test.sh` tests the TLS
+`TELKA_DEMO_OTHER_APP=1` to see it while another app is on screen, or `TELKA_DEMO_ASLEEP=1` while the TV
+is off. `android/test.sh` tests the TLS
 connection to the remote service.
 
 **Tested on an Android 10 phone emulator. HDMI and CEC inputs have never been switched from the
-phone, because an emulator has none; it uses the same code as the `input` tile.** `adb logcat -s
+phone, because an emulator has none; it uses the same code as the `input` tile. Turning the TV on was tested on an Android 14 phone
+emulator, not yet on a TV.** `adb logcat -s
 telka` lists the inputs a TV reports whenever telka comes to the front.
 
 ### Limits on Android
@@ -384,8 +396,8 @@ telka` lists the inputs a TV reports whenever telka comes to the front.
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
-- The phone remote controls other apps only on devices with the Android TV Remote Service, and cannot
-  turn the TV on.
+- The phone remote controls other apps, and turns the TV off, only on devices with the Android TV Remote
+  Service. It cannot turn on a TV that leaves the network when it is off.
 - There is no search and there are no recommendations.
 - Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
   one.
