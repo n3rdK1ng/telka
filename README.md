@@ -355,7 +355,7 @@ server and for the TV's own remote service only. Clearing telka's data forgets a
 pairing with that service.
 
 **Pictures.** Next to what is playing, the page shows the picture that its app gives Android. If that
-is only an address on the web, or the id of a YouTube video, the phone loads the picture from there; the
+is only an address on the internet (HTTPS, no IP address or local name), or the id of a YouTube video, the phone loads the picture from there; the
 TV downloads nothing. Otherwise the app's icon is shown. `adb logcat -s telka` lists what each app offers.
 
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
