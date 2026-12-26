@@ -113,7 +113,7 @@ final class Remote {
 
     // Launching
 
-    /** Whether telka is on screen. Its own navigation can only be driven then. */
+    /** Whether telka is on screen. Its own navigation can only be driven then, other apps only otherwise. */
     boolean foreground() {
         return foreground;
     }
@@ -400,6 +400,8 @@ final class Remote {
             case "next": controls.skipToNext(); break;
             case "previous": controls.skipToPrevious(); break;
             case "stop": controls.stop(); break;
+            case "rewind": controls.rewind(); break;
+            case "forward": controls.fastForward(); break;
             case "seek": controls.seekTo(position); break;
             default: return "Unknown action.";
         }
@@ -415,6 +417,8 @@ final class Remote {
             case "next": code = KeyEvent.KEYCODE_MEDIA_NEXT; break;
             case "previous": code = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
             case "stop": code = KeyEvent.KEYCODE_MEDIA_STOP; break;
+            case "rewind": code = KeyEvent.KEYCODE_MEDIA_REWIND; break;
+            case "forward": code = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD; break;
             default: return accessGranted() ? "Nothing is playing." : "This needs notification access.";
         }
         long now = SystemClock.uptimeMillis();

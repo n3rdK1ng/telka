@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::AtomicBool;
 
 use super::player::{PlayerState, Shared, Track, TrackKind};
+use super::system::tests::{CODE, FakeService, eventually};
 use super::*;
 use crate::catalog::Prefs;
 use crate::config::{Section, Tile};
@@ -19,6 +20,9 @@ impl FakeTv {
 }
 
 impl Host for FakeTv {
+    fn foreground(&self) -> bool {
+        lock(&self.state)["foreground"] == json!(true)
+    }
     fn press(&self, action: Action, _: bool) -> Result<(), String> {
         self.log(format!("press {action:?}"));
         Ok(())
@@ -98,6 +102,7 @@ struct Fixture {
     port: u16,
     log: Arc<Mutex<Vec<String>>>,
     state: Arc<Mutex<Value>>,
+    service: Arc<FakeService>,
     _dir: tempfile::TempDir,
 }
 
@@ -156,6 +161,7 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
         state: Arc::clone(&state),
     };
     let dir = tempfile::tempdir().unwrap();
+    let service = FakeService::start();
     let config = config::Remote {
         port,
         address: Some("http://tv.lan:8080".into()),
@@ -163,10 +169,11 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
     };
     let (server, port) = Server::start(
         &config,
-        dir.path().join("devices.toml"),
+        dir.path(),
         Arc::new(Mutex::new(catalog)),
         Box::new(host),
         player,
+        service.connector(),
     )
     .unwrap();
     Fixture {
@@ -174,6 +181,7 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
         port,
         log,
         state,
+        service,
         _dir: dir,
     }
 }
@@ -236,6 +244,16 @@ fn nothing_but_the_page_works_without_pairing() {
     let key = r#"{"key":"up"}"#;
     assert_eq!(tv.send("POST", "/api/key", "", key).status, 401);
     assert_eq!(tv.send("POST", "/api/key", forged, key).status, 401);
+    for (path, body) in [
+        ("/api/text", r#"{"text":"x"}"#),
+        ("/api/power", r#"{"on":false}"#),
+        ("/api/system/pair/start", ""),
+        ("/api/system/pair", r#"{"code":"44ABCD"}"#),
+        ("/api/system/pair/cancel", ""),
+    ] {
+        assert_eq!(tv.send("POST", path, "", body).status, 401, "{path}");
+    }
+    assert_eq!(tv.send("GET", "/api/power", "", "").status, 401);
     assert!(lock(&tv.log).is_empty());
 }
 
@@ -270,6 +288,78 @@ fn a_paired_phone_drives_the_tv() {
     );
     assert_eq!(post("/api/unpair", ""), 200);
     assert_eq!(post("/api/key", r#"{"key":"up"}"#), 401);
+}
+
+#[test]
+fn other_apps_are_controlled_through_the_system() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    lock(&tv.log).clear();
+    let post = |path: &str, body: &str| tv.send("POST", path, &phone, body);
+    let status = |path: &str, body: &str| post(path, body).status;
+    let state = || tv.send("GET", "/api/state", &phone, "").json();
+    lock(&tv.state)["foreground"] = json!(false);
+    lock(&tv.state)["media"] = Value::Null;
+
+    assert_eq!(state()["system"]["status"], "unpaired");
+    let up = r#"{"key":"up"}"#;
+    let refused = post("/api/key", up);
+    assert_eq!(refused.status, 409);
+    assert!(refused.body.contains("Control other apps"));
+
+    let started = post("/api/system/pair/start", "");
+    assert_eq!(started.json()["expires"], 180);
+    let wrong = r#"{"code":"000000"}"#;
+    assert_eq!(status("/api/system/pair", wrong), 409);
+    let code = json!({ "code": CODE }).to_string();
+    assert_eq!(status("/api/system/pair", &code), 200);
+    eventually("a connection", || state()["system"]["status"] == "ready");
+    assert_eq!(state()["system"]["on"], true);
+
+    for (path, body) in [
+        ("/api/key", up),
+        ("/api/key", r#"{"key":"home"}"#),
+        ("/api/key", r#"{"key":"ok","hold":"start"}"#),
+        ("/api/key", r#"{"key":"ok","hold":"end"}"#),
+        ("/api/media", r#"{"action":"forward"}"#),
+        ("/api/volume", r#"{"action":"up"}"#),
+        ("/api/text", r#"{"text":"a"}"#),
+        ("/api/power", r#"{"on":false}"#),
+    ] {
+        assert_eq!(status(path, body), 200, "{path} {body}");
+    }
+    let sent = [
+        "06520408131003",
+        "06520408031003",
+        "06520408171001",
+        "06520408171002",
+        "065204085a1003",
+        "06520408181003",
+        "10aa010d1a0b08011207080110011a0161",
+        "065204081a1003",
+    ];
+    eventually("the keys", || tv.service.received().len() == sent.len());
+    assert_eq!(tv.service.received(), sent);
+    assert!(lock(&tv.log).is_empty());
+
+    // A telka that sleeps with its TV cannot wake it, and says so in a way of its own.
+    tv.service.send("03c20200");
+    eventually("sleep", || state()["system"]["on"] == false);
+    let asleep = post("/api/power", r#"{"on":true}"#);
+    assert_eq!(asleep.status, 409);
+    assert_eq!(asleep.json()["state"], "asleep");
+    let power = tv.send("GET", "/api/power", &phone, "").json();
+    assert_eq!(power["state"], "asleep");
+
+    // In telka itself, and for apps that announce what they play, nothing goes that way.
+    lock(&tv.state)["foreground"] = json!(true);
+    assert_eq!(status("/api/key", up), 200);
+    assert_eq!(status("/api/text", r#"{"text":"a"}"#), 409);
+    lock(&tv.state)["foreground"] = json!(false);
+    lock(&tv.state)["media"] = json!({ "playing": true });
+    assert_eq!(status("/api/media", r#"{"action":"next"}"#), 200);
+    assert_eq!(*lock(&tv.log), ["press Up", "media next 0"]);
+    assert_eq!(tv.service.received(), sent);
 }
 
 #[test]
@@ -482,10 +572,21 @@ impl PlayerControl for FakePlayer {
 fn demo() {
     let tv = start(8099, Box::new(FakePlayer(AtomicBool::new(true))));
     println!("http://127.0.0.1:{}", tv.port);
-    let mut shown = 0;
+    println!("Code of the TV's remote service: {CODE}");
+    if std::env::var_os("TELKA_DEMO_OTHER_APP").is_some() {
+        let mut state = lock(&tv.state);
+        state["foreground"] = json!(false);
+        state["media"] = Value::Null;
+    }
+    let (mut shown, mut sent) = (0, 0);
     loop {
         thread::sleep(Duration::from_millis(200));
         tv.server.changed();
+        let received = tv.service.received();
+        for message in &received[sent..] {
+            println!("to the remote service: {message}");
+        }
+        sent = received.len();
         let log = lock(&tv.log);
         for entry in &log[shown..] {
             println!("{entry}");

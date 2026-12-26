@@ -13,10 +13,11 @@ mod auth;
 mod http;
 mod link;
 pub mod player;
+mod system;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,6 +38,7 @@ use auth::{Auth, CODE_LIFETIME, Refusal, is_local};
 use http::{Request, Response};
 use link::Link;
 use player::{PlayerCommand, PlayerControl};
+use system::{Connector, PowerError, SystemRemote, key};
 
 /// Requests handled at once. A browser opens up to six connections.
 const MAX_REQUESTS: usize = 24;
@@ -48,6 +50,8 @@ const COOKIE_AGE: u32 = 400 * 24 * 60 * 60;
 
 /// What the server needs from the TV. Errors are messages for the user.
 pub trait Host: Send + Sync + 'static {
+    /// Whether telka is on screen. Only then can it be driven by [`Host::press`].
+    fn foreground(&self) -> bool;
     /// Drives telka itself. `repeat` is true while a button is held.
     fn press(&self, action: Action, repeat: bool) -> Result<(), String>;
     /// Shows a pairing code on the TV, or hides it. `paired` tells whether any phone is paired.
@@ -71,6 +75,22 @@ pub trait Host: Send + Sync + 'static {
     fn change_volume(&self, action: &str) -> Result<(), String>;
 }
 
+#[derive(Deserialize)]
+struct Key {
+    key: String,
+    #[serde(default)]
+    repeat: bool,
+    /// For a long press in other apps. telka itself has none.
+    hold: Option<Hold>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Hold {
+    Start,
+    End,
+}
+
 enum Event {
     Changed,
     Listener(TcpStream),
@@ -79,6 +99,8 @@ enum Event {
 pub struct Server {
     host: Box<dyn Host>,
     player: Box<dyn PlayerControl>,
+    /// Controls the other apps. Only ever used for a paired phone.
+    system: Arc<SystemRemote>,
     catalog: Arc<Mutex<Catalog>>,
     auth: Mutex<Auth>,
     /// Names under which the page may be opened.
@@ -90,24 +112,33 @@ pub struct Server {
 }
 
 impl Server {
-    /// Listens on all IPv4 addresses. Returns the server and the port it got.
+    /// Listens on all IPv4 addresses. Returns the server and the port it got. `data_dir` keeps
+    /// what is paired.
     pub fn start(
         config: &config::Remote,
-        devices_file: PathBuf,
+        data_dir: &Path,
         catalog: Arc<Mutex<Catalog>>,
         host: Box<dyn Host>,
         player: Box<dyn PlayerControl>,
+        connector: Box<dyn Connector>,
     ) -> Result<(Arc<Self>, u16), String> {
         let port = config.port;
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
             .map_err(|e| format!("The phone remote cannot use port {port}: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let (events, received) = channel();
+        let system = SystemRemote::new(connector, data_dir.join("system-remote.toml"), {
+            let events = events.clone();
+            move || {
+                let _ = events.send(Event::Changed);
+            }
+        });
         let server = Arc::new(Self {
             host,
             player,
+            system,
             catalog,
-            auth: Mutex::new(Auth::load(devices_file)),
+            auth: Mutex::new(Auth::load(data_dir.join("devices.toml"))),
             hosts: allowed_hosts(config),
             wrong_name: match &config.address {
                 Some(address) => format!("Open the remote at {address} or by the TV's IP address."),
@@ -294,10 +325,21 @@ impl Server {
     /// Both variants are answers; `Err` only allows `?`.
     fn api(&self, request: &Request) -> Result<Response, Response> {
         #[derive(Deserialize)]
-        struct Key {
-            key: String,
+        struct Text {
             #[serde(default)]
-            repeat: bool,
+            delete: usize,
+            #[serde(default)]
+            text: String,
+            #[serde(default)]
+            enter: bool,
+        }
+        #[derive(Deserialize)]
+        struct Power {
+            on: bool,
+        }
+        #[derive(Deserialize)]
+        struct Code {
+            code: String,
         }
         #[derive(Deserialize)]
         struct Package {
@@ -342,10 +384,52 @@ impl Server {
                 self.host.show_code(None, paired);
                 Ok(Response::json(200, &json!({})).with("Set-Cookie", cookie("", 0, request)))
             }
-            ("POST", "/api/key") => {
-                let Key { key, repeat } = body(request)?;
-                let action = action(&key).ok_or_else(bad_request)?;
-                done(self.host.press(action, repeat))
+            ("POST", "/api/key") => done(self.press(&body(request)?)?),
+            ("POST", "/api/text") => {
+                let Text {
+                    delete,
+                    text,
+                    enter,
+                } = body(request)?;
+                if self.host.foreground() {
+                    return Err(failed("There is nothing to type into in telka.".into()));
+                }
+                done(self.system.edit(delete, &text, enter))
+            }
+            ("GET", "/api/power") => Ok(Response::json(
+                200,
+                &json!({ "state": self.system.power() }),
+            )),
+            ("POST", "/api/power") => {
+                let Power { on } = body(request)?;
+                match self.system.set_power(on) {
+                    Ok(()) => Ok(Response::json(
+                        200,
+                        &json!({ "state": self.system.power() }),
+                    )),
+                    Err(PowerError::Failed(error)) => Err(failed(error)),
+                    Err(PowerError::Asleep) => {
+                        let error = "The TV is asleep, and telka sleeps with it. Turn it on with its own remote.";
+                        let answer =
+                            json!({ "error": error, "state": "asleep", "needs": "wake-helper" });
+                        Err(Response::json(409, &answer))
+                    }
+                }
+            }
+            ("POST", "/api/system/pair/start") => {
+                let lifetime = self.system.start_pairing().map_err(failed)?;
+                Ok(Response::json(
+                    200,
+                    &json!({ "expires": lifetime.as_secs() }),
+                ))
+            }
+            ("POST", "/api/system/pair") => {
+                let Code { code } = body(request)?;
+                done(self.system.finish_pairing(&code))
+            }
+            ("POST", "/api/system/pair/cancel") => {
+                self.system.cancel_pairing();
+                done(Ok(()))
             }
             ("POST", "/api/front") => done(self.host.front()),
             ("GET", "/api/apps") => {
@@ -400,7 +484,7 @@ impl Server {
             }
             ("POST", "/api/media") => {
                 let Control { action, position } = body(request)?;
-                done(self.host.control_media(&action, position.max(0)))
+                done(self.control_media(&action, position.max(0)))
             }
             ("GET", "/api/media/art") => {
                 let art = self.host.art().filter(|art| !art.is_empty());
@@ -409,7 +493,7 @@ impl Server {
             }
             ("POST", "/api/volume") => {
                 let Control { action, .. } = body(request)?;
-                done(self.host.change_volume(&action))
+                done(self.change_volume(&action))
             }
             ("GET", "/api/player") => {
                 let state = json!({ "player": self.player.state() });
@@ -423,6 +507,70 @@ impl Server {
         }
     }
 
+    /// In telka itself as before, in any other app through the TV's remote service.
+    fn press(&self, key: &Key) -> Result<Result<(), String>, Response> {
+        let action = action(&key.key).ok_or_else(bad_request)?;
+        // Wherever it was pressed, it must not stay down.
+        if key.hold == Some(Hold::End) {
+            return Ok(self.system.release());
+        }
+        if self.host.foreground() {
+            return Ok(self.host.press(action, key.repeat));
+        }
+        let code = match action {
+            Action::Up => key::UP,
+            Action::Down => key::DOWN,
+            Action::Left => key::LEFT,
+            Action::Right => key::RIGHT,
+            Action::Select => key::CENTER,
+            Action::Back => key::BACK,
+            // Works without the service too.
+            Action::Home if !self.system.is_ready() => return Ok(self.host.front()),
+            Action::Home => key::HOME,
+            _ => return Err(bad_request()),
+        };
+        Ok(match key.hold {
+            Some(_) => self.system.hold(code),
+            None => self.system.press(code),
+        })
+    }
+
+    /// An app that announces what it plays is controlled through that. Others get the keys that
+    /// a remote would send.
+    fn control_media(&self, action: &str, position: i64) -> Result<(), String> {
+        let code = match action {
+            "play" => key::PLAY,
+            "pause" => key::PAUSE,
+            "toggle" => key::PLAY_PAUSE,
+            "stop" => key::STOP,
+            "next" => key::NEXT,
+            "previous" => key::PREVIOUS,
+            "rewind" => key::REWIND,
+            "forward" => key::FORWARD,
+            _ => return self.host.control_media(action, position),
+        };
+        let by_key = !self.host.foreground() && self.system.is_ready();
+        if by_key && self.host.state()?["media"].is_null() {
+            return self.system.press(code);
+        }
+        self.host.control_media(action, position)
+    }
+
+    /// The volume keys do what those of the TV's own remote do, also when the sound comes from an
+    /// amplifier or soundbar on HDMI. The volume that apps may set is only that of the TV.
+    fn change_volume(&self, action: &str) -> Result<(), String> {
+        let code = match action {
+            "up" => key::VOLUME_UP,
+            "down" => key::VOLUME_DOWN,
+            "mute" => key::VOLUME_MUTE,
+            _ => return Err("Unknown action.".into()),
+        };
+        if self.system.is_ready() {
+            return self.system.press(code);
+        }
+        self.host.change_volume(action)
+    }
+
     fn known(&self, package: &str) -> Result<(), Response> {
         let known = lock(&self.catalog).contains(package);
         known.then_some(()).ok_or_else(not_found)
@@ -432,6 +580,15 @@ impl Server {
         let mut state = self.host.state()?;
         state["apps"] = json!(lock(&self.catalog).revision());
         state["player"] = json!(self.player.state());
+        state["system"] = self.system.state();
+        // Where apps cannot set the volume, the service may still know it.
+        if state["volume"]["fixed"] == json!(true)
+            && let Some(volume) = self.system.volume()
+        {
+            state["volume"] = json!({
+                "level": volume.level, "max": volume.max, "muted": volume.muted, "fixed": false,
+            });
+        }
         Ok(state)
     }
 
@@ -462,6 +619,9 @@ impl Server {
                 Err(RecvTimeoutError::Timeout) => {
                     // The only way to notice a phone that vanished.
                     listeners.retain_mut(|stream| stream.write_all(b":\n\n").is_ok());
+                    if !listeners.is_empty() {
+                        self.system.touch();
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -495,6 +655,7 @@ impl Server {
                         listeners.remove(0);
                     }
                     listeners.push(stream);
+                    self.system.touch();
                 }
             }
         }

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::link::{Link, Service};
 use super::player::PlayerControl;
+use super::system::AndroidConnector;
 use super::{Host, Server, auth, lock};
 use crate::android::{Activity, TelkaActivity};
 use crate::catalog::{Catalog, save};
@@ -68,11 +69,14 @@ pub fn start(
     if !config.remote.enabled || SERVER.get().is_some() {
         return Ok(());
     }
-    let remote = activity.call(|env, activity| {
+    let (remote, connector) = activity.call(|env, activity| {
         // SAFETY: TelkaActivity is an android.app.Activity.
         let base = unsafe { env.as_cast_raw::<AndroidActivity>(activity)? };
         let remote = JavaRemote::new(env, base.as_ref())?;
-        env.new_global_ref(remote)
+        Ok((
+            env.new_global_ref(remote)?,
+            AndroidConnector::new(env, data_dir.into())?,
+        ))
     })?;
     let host = AndroidHost {
         remote,
@@ -81,13 +85,13 @@ pub fn start(
         apps_file: data_dir.join("apps.toml"),
         catalog: catalog.clone(),
     };
-    let devices_file: PathBuf = data_dir.join("devices.toml");
     let (server, port) = Server::start(
         &config.remote,
-        devices_file,
+        data_dir,
         catalog,
         Box::new(host),
         player,
+        Box::new(connector),
     )?;
     println!("telka: the phone remote listens on port {port}");
     let _ = SERVER.set(server);
@@ -112,12 +116,17 @@ fn address(config: &config::Remote) -> Option<String> {
     if config.address.is_some() {
         return config.address.clone();
     }
+    own_address().map(|ip| format!("http://{ip}:{}", config.port))
+}
+
+/// This TV's address in the home network.
+pub fn own_address() -> Option<IpAddr> {
     // Connecting a UDP socket sends nothing. It only picks the address that would be used.
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();
     let usable = auth::is_local(ip) && ip != IpAddr::V4(Ipv4Addr::LOCALHOST);
-    usable.then(|| format!("http://{ip}:{}", config.port))
+    usable.then_some(ip)
 }
 
 /// `Remote` calls this on Android's main thread.
@@ -172,13 +181,12 @@ fn candidates(configured: Option<&String>, usual: &[&str]) -> String {
 }
 
 impl Host for AndroidHost {
+    fn foreground(&self) -> bool {
+        let foreground = self.call(|env, remote| remote.foreground(env));
+        foreground.unwrap_or_default()
+    }
+
     fn press(&self, action: Action, repeat: bool) -> Result<(), String> {
-        if !self.call(|env, remote| remote.foreground(env))? {
-            return match action {
-                Action::Home => self.front(),
-                _ => Err("Another app is on screen. The pad only moves telka.".into()),
-            };
-        }
         slint::invoke_from_event_loop(move || ui::press(action, repeat)).map_err(|e| e.to_string())
     }
 
