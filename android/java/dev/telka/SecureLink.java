@@ -30,6 +30,7 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Arrays;
+import java.util.Locale;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
@@ -120,7 +121,7 @@ final class SecureLink {
             socket = secure;
             return "";
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
-            refused = e instanceof SSLException;
+            refused = isDistrust(e);
             close(plain);
             return describe(e);
         }
@@ -132,8 +133,8 @@ final class SecureLink {
     }
 
     /**
-     * Whether TLS itself failed: the service does that when it does not know telka's certificate,
-     * and telka when the service does not have the pinned key.
+     * Whether one side does not trust the other: the service does not know telka's certificate, or
+     * does not have the pinned key.
      */
     boolean refused() {
         return refused;
@@ -160,7 +161,7 @@ final class SecureLink {
             return length <= 0 ? new byte[0] : Arrays.copyOf(buffer, length);
         } catch (IOException | RuntimeException e) {
             // With TLS 1.3 the server looks at the certificate only after the handshake.
-            refused = e instanceof SSLException;
+            refused = isDistrust(e);
             return new byte[0];
         }
     }
@@ -188,6 +189,20 @@ final class SecureLink {
         } catch (IOException | RuntimeException e) {
             // It is of no more use either way.
         }
+    }
+
+    /** Whether one side rejected the other. A service that just goes away also looks like a failure of TLS. */
+    private static boolean isDistrust(Exception e) {
+        if (!(e instanceof SSLException)) {
+            return false;
+        }
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            // The service's answer to a certificate that it does not know is a TLS alert.
+            if (cause instanceof CertificateException || String.valueOf(cause.getMessage()).toLowerCase(Locale.ROOT).contains("alert")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String describe(Exception e) {

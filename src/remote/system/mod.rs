@@ -679,7 +679,7 @@ impl Pairing {
     }
 }
 
-const NO_ANSWER: &str = "The TV's remote service does not answer. Check that “Android TV Remote Service” is enabled in the TV's settings, under Apps.";
+const NO_ANSWER: &str = "The TV's remote service does not answer. Check that “Android TV Remote Service” is enabled in the TV's settings, under Apps, or connect telka to it again.";
 
 fn explain(failure: &Failure) -> String {
     match failure {

@@ -182,6 +182,19 @@ final class SecureLinkTest {
             link = new SecureLink(directory());
             check(link.open("192.0.2.1", service.port(), 1000, 1000, NO_PIN, true).contains("not this device")
                     && !link.refused(), "other devices are never contacted");
+            try (java.net.ServerSocket mute = new java.net.ServerSocket(0)) {
+                Thread thread = new Thread(() -> {
+                    try {
+                        mute.accept().close();
+                    } catch (IOException e) {
+                        // The test is over.
+                    }
+                });
+                thread.start();
+                link = new SecureLink(directory());
+                check(!link.open("127.0.0.1", mute.getLocalPort(), 1000, 1000, NO_PIN, true).isEmpty() && !link.refused(),
+                        "a service that goes away has not refused telka");
+            }
             for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 for (InetAddress address : Collections.list(network.getInetAddresses())) {
                     if (address.isSiteLocalAddress() && network.isUp()) {
