@@ -36,7 +36,7 @@ const PAIRING_PORT: u16 = 6467;
 /// The connection stays for this long after the last sign of a phone.
 const LINGER: Duration = Duration::from_secs(60);
 /// How long a key waits for the connection, if there is none.
-const PATIENCE: Duration = Duration::from_secs(3);
+pub const PATIENCE: Duration = Duration::from_secs(3);
 const FIRST_DELAY: Duration = Duration::from_millis(250);
 const LONGEST_DELAY: Duration = Duration::from_secs(30);
 /// For typing the code.
@@ -171,7 +171,8 @@ struct Inner {
     hurry: bool,
     working: bool,
     held: Option<(u32, Instant)>,
-    power_pressed: Option<Instant>,
+    /// When, and whether to turn the TV on. Until the service reports that state.
+    power_pressed: Option<(Instant, bool)>,
 }
 
 impl Inner {
@@ -191,14 +192,6 @@ impl Drop for Pairing {
         // The TV then takes the code off the screen.
         self.link.close();
     }
-}
-
-/// Why the TV was not turned on or off.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PowerError {
-    /// It sleeps, and telka, which runs on it, cannot wake it.
-    Asleep,
-    Failed(String),
 }
 
 pub struct SystemRemote {
@@ -260,7 +253,7 @@ impl SystemRemote {
         };
         // What is in the field stays on the TV: it may be a password.
         let field = (inner.field.counter != 0).then(|| json!({ "label": inner.field.label }));
-        json!({ "status": status, "on": inner.on, "app": inner.app, "field": field })
+        json!({ "status": status, "app": inner.app, "field": field })
     }
 
     pub fn is_ready(&self) -> bool {
@@ -288,12 +281,22 @@ impl SystemRemote {
         self.wake.notify_all();
     }
 
+    /// The TV woke up, so the service may answer again. Without a phone this does nothing.
+    pub fn hurry(&self) {
+        lock(&self.inner).hurry = true;
+        self.wake.notify_all();
+    }
+
     // Commands
 
     /// The connection, waiting a moment for it if need be.
     fn ready(self: &Arc<Self>) -> Result<Arc<dyn Link>, String> {
+        self.ready_within(PATIENCE)
+    }
+
+    fn ready_within(self: &Arc<Self>, patience: Duration) -> Result<Arc<dyn Link>, String> {
         self.touch();
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + patience;
         let mut inner = lock(&self.inner);
         if inner.link.is_none() {
             inner.hurry = true;
@@ -305,7 +308,7 @@ impl SystemRemote {
             }
             match inner.status {
                 Status::Unpaired => {
-                    return Err("Another app is on screen. Set up “Control other apps” to use it from here.".into());
+                    return Err("This needs the TV's own remote service. Set up “Control other apps” first.".into());
                 }
                 Status::Refused => {
                     return Err(
@@ -396,36 +399,21 @@ impl SystemRemote {
         Ok(())
     }
 
-    /// "on", "asleep" or "unknown".
-    pub fn power(&self) -> &'static str {
-        match lock(&self.inner).on {
-            Some(true) => "on",
-            Some(false) => "asleep",
-            None => "unknown",
-        }
-    }
-
-    /// Turning the TV off is a press of the power key. Waking it is left to something outside of
-    /// it: the API answers with [`PowerError::Asleep`] as a state of its own, for a helper to act on.
-    pub fn set_power(self: &Arc<Self>, on: bool) -> Result<(), PowerError> {
-        let link = match self.ready() {
-            Ok(link) => link,
-            Err(_) if on && self.power() == "asleep" => return Err(PowerError::Asleep),
-            Err(error) => return Err(PowerError::Failed(error)),
-        };
+    /// Presses the power key, which toggles, if the service says that the TV is not yet as wanted.
+    /// Returns whether it was pressed.
+    pub fn press_power(self: &Arc<Self>, on: bool, patience: Duration) -> Result<bool, String> {
+        let link = self.ready_within(patience)?;
         {
             let mut inner = lock(&self.inner);
-            let asleep = inner.on == Some(false);
+            // The service reports the state before the link is there to be used.
             let pressed = inner.power_pressed;
-            if on && asleep {
-                return Err(PowerError::Asleep);
+            if inner.on != Some(!on) || pressed.is_some_and(|(at, _)| at.elapsed() < POWER_PAUSE) {
+                return Ok(false);
             }
-            if on || asleep || pressed.is_some_and(|at| at.elapsed() < POWER_PAUSE) {
-                return Ok(());
-            }
-            inner.power_pressed = Some(Instant::now());
+            inner.power_pressed = Some((Instant::now(), on));
         }
-        Self::write(&link, &wire::key(key::POWER, Direction::Short)).map_err(PowerError::Failed)
+        Self::write(&link, &wire::key(key::POWER, Direction::Short))?;
+        Ok(true)
     }
 
     // Pairing
@@ -547,8 +535,7 @@ impl SystemRemote {
                 inner.app.clear();
                 inner.counter = 0;
                 inner.field = TextField::default();
-                // A TV that goes to sleep may cut the connection, and still sleeps.
-                inner.on = inner.on.filter(|on| !on && result.is_err());
+                inner.on = None;
                 let failed_again = !was_ready && delay > FIRST_DELAY;
                 if inner.pin.as_ref() != Some(&pin) {
                     // Paired again meanwhile.
@@ -622,7 +609,7 @@ impl SystemRemote {
         match event {
             RemoteEvent::Power(on) => {
                 inner.on = Some(on);
-                if !on {
+                if inner.power_pressed.is_some_and(|(_, wanted)| wanted == on) {
                     inner.power_pressed = None;
                 }
                 // The service sends this last when it accepts a connection.

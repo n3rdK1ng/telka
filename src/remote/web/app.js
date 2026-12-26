@@ -62,13 +62,17 @@ function toast(message) {
 let state = null;
 let received = 0;
 let events = null;
+/** When the TV was last heard of. */
+let heard = 0;
 
 function connect() {
   if (events || document.hidden) return;
   events = new EventSource('/api/events');
+  heard = performance.now();
+  events.addEventListener('alive', () => (heard = performance.now()));
   events.onmessage = ({ data }) => {
     state = JSON.parse(data);
-    received = performance.now();
+    received = heard = performance.now();
     root.classList.remove('offline');
     showApp();
     render();
@@ -90,6 +94,16 @@ function disconnect() {
   events?.close();
   events = null;
 }
+
+// A TV that falls asleep may leave the connection open but silent, and the browser would wait forever.
+// The TV says something every 20 seconds.
+setInterval(() => {
+  if (!events || performance.now() - heard < 50000) return;
+  root.classList.add('offline');
+  $('connection').textContent = 'Reconnecting';
+  disconnect();
+  connect();
+}, 5000);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) disconnect();
@@ -260,7 +274,7 @@ for (const button of document.querySelectorAll('[data-volume]')) {
 const KEYBOARD = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', Backspace: 'back' };
 document.addEventListener('keydown', (event) => {
   const key = KEYBOARD[event.key];
-  if (!key || $('app').hidden || $('remote').hidden || document.querySelector('dialog[open]') || event.target !== document.body) return;
+  if (!key || $('app').hidden || $('remote').hidden || state.power === 'asleep' || document.querySelector('dialog[open]') || event.target !== document.body) return;
   event.preventDefault();
   if (!event.repeat || ARROWS.includes(key)) enqueue('key', { key, repeat: event.repeat }, event.repeat);
 });
@@ -283,12 +297,57 @@ for (const button of document.querySelectorAll('[data-copy]')) {
   });
 }
 
-// Power. The TV cannot be woken from here: telka sleeps with it.
+// Power. A TV with "Fast Boot" still answers while it is off, and telka can wake it.
 
-$('power').addEventListener('click', async () => {
-  const asleep = state.system.on === false;
-  if (await tell('power', { on: asleep }) && !asleep) toast('Turning the TV off');
-});
+/** A second tap would undo the first, so none counts until the TV has settled. The TV ignores it too. */
+const POWER_PAUSE = 2300;
+let switching = '';
+let powerFailed = '';
+
+async function setPower(on) {
+  if (switching) return;
+  switching = on ? 'on' : 'off';
+  powerFailed = '';
+  navigator.vibrate?.(8);
+  if (!on) toast('Turning the TV off');
+  renderPower();
+  try {
+    const answer = await request('power', { on }, 20000);
+    state.power = answer.state;
+    // Another phone was faster, or the TV asks first.
+    if (!on && answer.state === 'on') toast('The TV is still on');
+  } catch (error) {
+    if (on) powerFailed = error.message;
+    else if (error.status !== 401) toast(error.message);
+  }
+  if (switching === 'on') switching = 'done';
+  if (!$('app').hidden) render();
+  setTimeout(() => {
+    switching = '';
+    renderPower();
+  }, POWER_PAUSE);
+}
+
+$('power').addEventListener('click', () => setPower(state.power === 'asleep'));
+$('turn-on').addEventListener('click', () => setPower(true));
+
+function renderPower() {
+  const asleep = state.power === 'asleep';
+  if (!asleep) powerFailed = '';
+  root.classList.toggle('asleep', asleep);
+  $('off').hidden = !asleep;
+  for (const part of [$('remote'), $('launch'), document.querySelector('nav')]) part.inert = asleep;
+  document.querySelector('#menu [data-front]').disabled = asleep;
+  if (asleep) for (const sheet of sheets) if (sheet.open) sheet.close();
+
+  // Without its remote service the TV can be turned on from here, but not off.
+  $('power').hidden = !asleep && !['ready', 'connecting', 'unavailable'].includes(state.system.status);
+  $('power').disabled = Boolean(switching);
+  $('power').ariaLabel = asleep ? 'Turn the TV on' : 'Turn the TV off';
+  $('turn-on').disabled = Boolean(switching);
+  $('turn-on').textContent = switching === 'on' ? 'Turning on' : 'Turn on';
+  note('off-text', powerFailed || 'It sleeps, but still listens to this phone.', Boolean(powerFailed));
+}
 
 // The TV's own remote service, which telka uses to control other apps
 
@@ -427,15 +486,9 @@ onPress($('erase'), erase, true);
 $('erase').addEventListener('pointerdown', (event) => event.preventDefault());
 
 function renderSystem() {
-  const { status, on, app, field } = state.system;
-  const paired = ['ready', 'connecting', 'unavailable'].includes(status);
-  const asleep = on === false;
+  const { status, app, field } = state.system;
   root.classList.toggle('controls', !state.foreground && ['ready', 'connecting'].includes(status));
   root.classList.toggle('has-field', Boolean(field));
-  root.classList.toggle('asleep', asleep);
-  if (asleep) $('connection').textContent = 'The TV is asleep';
-  $('power').hidden = !paired;
-  $('power').ariaLabel = asleep ? 'The TV is asleep' : 'Turn the TV off';
 
   $('control').hidden = !['unpaired', 'refused', 'unavailable'].includes(status);
   $('control-text').textContent = {
@@ -756,6 +809,7 @@ for (const tab of document.querySelectorAll('[role=tab]')) {
 function render() {
   root.classList.toggle('foreground', state.foreground);
   root.classList.toggle('background', !state.foreground);
+  renderPower();
   renderSystem();
   $('no-start').hidden = state.mayStart;
 

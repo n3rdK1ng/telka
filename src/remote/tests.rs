@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::AtomicBool;
 
 use super::player::{PlayerState, Shared, Track, TrackKind};
-use super::system::tests::{CODE, FakeService, eventually};
+use super::system::tests::{CODE, FakeService, POWER_KEY, eventually};
 use super::*;
 use crate::catalog::Prefs;
 use crate::config::{Section, Tile};
@@ -11,6 +11,9 @@ use crate::config::{Section, Tile};
 struct FakeTv {
     log: Arc<Mutex<Vec<String>>>,
     state: Arc<Mutex<Value>>,
+    service: Arc<FakeService>,
+    /// What wakes it.
+    wakes: Arc<Mutex<Vec<Wake>>>,
 }
 
 impl FakeTv {
@@ -61,6 +64,17 @@ impl Host for FakeTv {
         self.log(format!("input {id}"));
         Err("The TV no longer has this input.".into())
     }
+    fn awake(&self) -> bool {
+        self.service.awake.load(Ordering::Relaxed)
+    }
+    fn stay_running(&self, _: bool) {}
+    fn wake(&self, how: Wake) -> Result<(), String> {
+        self.log(format!("wake {how:?}"));
+        if lock(&self.wakes).contains(&how) {
+            self.service.awake.store(true, Ordering::Relaxed);
+        }
+        Ok(())
+    }
     fn state(&self) -> Result<Value, String> {
         Ok(lock(&self.state).clone())
     }
@@ -103,6 +117,7 @@ struct Fixture {
     log: Arc<Mutex<Vec<String>>>,
     state: Arc<Mutex<Value>>,
     service: Arc<FakeService>,
+    wakes: Arc<Mutex<Vec<Wake>>>,
     _dir: tempfile::TempDir,
 }
 
@@ -156,12 +171,15 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
     }];
     let catalog = Catalog::new(installed.into(), &home, vec![], Prefs::default());
     let (log, state) = (Arc::default(), Arc::new(Mutex::new(sample_state())));
+    let service = FakeService::start();
+    let wakes = Arc::new(Mutex::new(vec![Wake::Lock]));
     let host = FakeTv {
         log: Arc::clone(&log),
         state: Arc::clone(&state),
+        service: Arc::clone(&service),
+        wakes: Arc::clone(&wakes),
     };
     let dir = tempfile::tempdir().unwrap();
-    let service = FakeService::start();
     let config = config::Remote {
         port,
         address: Some("http://tv.lan:8080".into()),
@@ -182,6 +200,7 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
         log,
         state,
         service,
+        wakes,
         _dir: dir,
     }
 }
@@ -342,7 +361,7 @@ fn other_apps_are_controlled_through_the_system() {
     let code = json!({ "code": CODE }).to_string();
     assert_eq!(status("/api/system/pair", &code), 200);
     eventually("a connection", || state()["system"]["status"] == "ready");
-    assert_eq!(state()["system"]["on"], true);
+    tv.service.power_key.store(true, Ordering::Relaxed);
 
     for (path, body) in [
         ("/api/key", up),
@@ -370,15 +389,6 @@ fn other_apps_are_controlled_through_the_system() {
     assert_eq!(tv.service.received(), sent);
     assert!(lock(&tv.log).is_empty());
 
-    // A telka that sleeps with its TV cannot wake it, and says so in a way of its own.
-    tv.service.send("03c20200");
-    eventually("sleep", || state()["system"]["on"] == false);
-    let asleep = post("/api/power", r#"{"on":true}"#);
-    assert_eq!(asleep.status, 409);
-    assert_eq!(asleep.json()["state"], "asleep");
-    let power = tv.send("GET", "/api/power", &phone, "").json();
-    assert_eq!(power["state"], "asleep");
-
     // In telka itself, and for apps that announce what they play, nothing goes that way.
     lock(&tv.state)["foreground"] = json!(true);
     assert_eq!(status("/api/key", up), 200);
@@ -388,6 +398,80 @@ fn other_apps_are_controlled_through_the_system() {
     assert_eq!(status("/api/media", r#"{"action":"next"}"#), 200);
     assert_eq!(*lock(&tv.log), ["press Up", "media next 0"]);
     assert_eq!(tv.service.received(), sent);
+}
+
+#[test]
+fn a_sleeping_tv_is_turned_on() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    let power = |on: bool| {
+        let body = json!({ "on": on }).to_string();
+        tv.send("POST", "/api/power", &phone, &body)
+    };
+    let pause_ends = || *lock(&tv.server.switched) = None;
+    let sleep = || {
+        pause_ends();
+        lock(&tv.log).clear();
+        tv.service.awake.store(false, Ordering::Relaxed);
+    };
+    assert_eq!(power(true).json()["via"], Value::Null);
+    // Without the remote service telka cannot turn the TV off, but on.
+    assert_eq!(power(false).status, 409);
+    sleep();
+    let state = tv.send("GET", "/api/state", &phone, "").json();
+    assert_eq!(state["power"], "asleep");
+    let answer = tv.send("GET", "/api/power", &phone, "").json();
+    assert_eq!(answer["state"], "asleep");
+    let answer = power(true).json();
+    assert_eq!(
+        answer,
+        json!({ "state": "on", "via": "lock", "ignored": false })
+    );
+
+    sleep();
+    *lock(&tv.wakes) = vec![Wake::Activity];
+    assert_eq!(power(true).json()["via"], "activity");
+    assert_eq!(*lock(&tv.log), ["wake Lock", "wake Activity"]);
+
+    sleep();
+    lock(&tv.wakes).clear();
+    let failed = power(true);
+    assert_eq!(failed.status, 409);
+    assert_eq!(failed.json()["state"], "asleep");
+    assert!(failed.body.contains("did not wake up"));
+}
+
+#[test]
+fn an_impatient_tap_does_not_undo_the_first() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    let post = |path: &str, body: &str| tv.send("POST", path, &phone, body);
+    let power = |on: bool| post("/api/power", &json!({ "on": on }).to_string()).json();
+    tv.service.power_key.store(true, Ordering::Relaxed);
+    post("/api/system/pair/start", "");
+    let code = json!({ "code": CODE }).to_string();
+    assert_eq!(post("/api/system/pair", &code).status, 200);
+    let state = || tv.send("GET", "/api/state", &phone, "").json();
+    eventually("a connection", || state()["system"]["status"] == "ready");
+    lock(&tv.log).clear();
+
+    let ignored = |state: &str| json!({ "state": state, "via": null, "ignored": true });
+    let done = |state: &str| json!({ "state": state, "via": "system", "ignored": false });
+    assert_eq!(power(false), done("asleep"));
+    assert_eq!(power(true), ignored("asleep"));
+    assert_eq!(power(false)["state"], "asleep");
+    *lock(&tv.server.switched) = None;
+    // Also when the service dropped the connection meanwhile. Two phones at once are one wish.
+    tv.service.cut();
+    let answers = thread::scope(|scope| {
+        let both = [(); 2].map(|()| scope.spawn(|| power(true)));
+        both.map(|answer| answer.join().unwrap())
+    });
+    assert!(answers.contains(&done("on")), "{answers:?}");
+    assert!(answers.iter().all(|answer| answer["state"] == "on"));
+    assert_eq!(power(false), ignored("on"));
+    assert_eq!(tv.service.received(), [POWER_KEY; 2]);
+    assert!(lock(&tv.log).is_empty());
 }
 
 #[test]
@@ -544,6 +628,9 @@ fn updates_are_sent_only_when_something_changed() {
     tv.server.changed();
     // The first, empty change was not sent, or this would still be 7.
     assert_eq!(next()["volume"]["level"], 8);
+    tv.service.awake.store(false, Ordering::Relaxed);
+    tv.server.changed();
+    assert_eq!(next()["power"], "asleep");
 }
 
 #[test]
@@ -601,10 +688,14 @@ fn demo() {
     let tv = start(8099, Box::new(FakePlayer(AtomicBool::new(true))));
     println!("http://127.0.0.1:{}", tv.port);
     println!("Code of the TV's remote service: {CODE}");
+    tv.service.power_key.store(true, Ordering::Relaxed);
     if std::env::var_os("TELKA_DEMO_OTHER_APP").is_some() {
         let mut state = lock(&tv.state);
         state["foreground"] = json!(false);
         state["media"] = Value::Null;
+    }
+    if std::env::var_os("TELKA_DEMO_ASLEEP").is_some() {
+        tv.service.awake.store(false, Ordering::Relaxed);
     }
     let (mut shown, mut sent) = (0, 0);
     loop {

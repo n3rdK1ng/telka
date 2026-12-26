@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::link::{Link, Service};
 use super::player::PlayerControl;
 use super::system::AndroidConnector;
-use super::{Host, Server, auth, lock};
+use super::{Host, Server, Wake, auth, lock};
 use crate::android::{Activity, TelkaActivity};
 use crate::catalog::{Catalog, save};
 use crate::config::{self, Config};
@@ -51,6 +51,11 @@ bind_java_type! {
         fn now() -> jlong,
         fn icon(package: JString) -> jbyte[],
         fn show_code(code: JString),
+        fn awake() -> jboolean,
+        fn stay_running(),
+        fn stop_running(),
+        fn wake_by_lock() -> JString,
+        fn wake_by_activity() -> JString,
     },
 }
 
@@ -263,6 +268,31 @@ impl Host for AndroidHost {
             return Err("The TV no longer has this input.".into());
         }
         self.activity.open_input(id)
+    }
+
+    fn awake(&self) -> bool {
+        // Who asks when Android does not answer should not be told that the TV is off.
+        self.call(|env, remote| remote.awake(env)).unwrap_or(true)
+    }
+
+    fn stay_running(&self, running: bool) {
+        let result = self.call(|env, remote| match running {
+            true => remote.stay_running(env),
+            false => remote.stop_running(env),
+        });
+        if let Err(error) = result {
+            eprintln!("telka: {error}");
+        }
+    }
+
+    fn wake(&self, how: Wake) -> Result<(), String> {
+        self.act(|env, remote| {
+            match how {
+                Wake::Lock => remote.wake_by_lock(env)?,
+                Wake::Activity => remote.wake_by_activity(env)?,
+            }
+            .try_to_string(env)
+        })
     }
 
     fn state(&self) -> Result<Value, String> {

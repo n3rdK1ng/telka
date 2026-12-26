@@ -3,6 +3,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use super::*;
 
@@ -12,6 +13,7 @@ const CLIENT_KEY: &str = "abc123010001";
 const SERVER_KEY: &str = "80ff01010001";
 const SECRET: &str = "446b23855b8a6d02baf4f71ecfe20431d460f80a3feb76320c5ed430f41b188f";
 
+pub const POWER_KEY: &str = "065204081a1003";
 const TV_ON: &str = "05c202020801";
 const TV_ASLEEP: &str = "03c20200";
 const NETFLIX_WITH_FIELD: &str =
@@ -33,6 +35,10 @@ pub struct FakeService {
     key: Mutex<Vec<u8>>,
     accepts: Mutex<bool>,
     connections: Mutex<Vec<TcpStream>>,
+    /// Whether the TV is on. Only the power key and the tests change it.
+    pub awake: AtomicBool,
+    /// Whether the power key works, and is reported.
+    pub power_key: AtomicBool,
     /// Every message after the handshake, in hexadecimal digits.
     received: Mutex<Vec<String>>,
 }
@@ -47,6 +53,8 @@ impl FakeService {
             key: Mutex::new(unhex(SERVER_KEY)),
             accepts: Mutex::new(true),
             connections: Mutex::default(),
+            awake: AtomicBool::new(true),
+            power_key: AtomicBool::new(false),
             received: Mutex::default(),
         });
         let on_pairing = service.clone();
@@ -102,12 +110,22 @@ impl FakeService {
         assert_eq!(receive(&mut stream).as_deref(), Some(configured));
         stream.write_all(&unhex("021200")).unwrap();
         assert_eq!(receive(&mut stream).as_deref(), Some("05120308e704"));
-        stream.write_all(&unhex(TV_ON)).unwrap();
+        let power = if self.awake.load(Relaxed) {
+            TV_ON
+        } else {
+            TV_ASLEEP
+        };
+        stream.write_all(&unhex(power)).unwrap();
         lock(&self.connections).push(stream.try_clone().unwrap());
         let service = self.clone();
         thread::spawn(move || {
             while let Some(message) = receive(&mut stream) {
+                let toggles = message == POWER_KEY && service.power_key.load(Relaxed);
                 lock(&service.received).push(message);
+                if toggles {
+                    let awake = !service.awake.fetch_xor(true, Relaxed);
+                    service.send(if awake { TV_ON } else { TV_ASLEEP });
+                }
             }
         });
     }
@@ -122,7 +140,7 @@ impl FakeService {
         lock(&self.received).clone()
     }
 
-    fn cut(&self) {
+    pub fn cut(&self) {
         for connection in lock(&self.connections).drain(..) {
             let _ = connection.shutdown(Shutdown::Both);
         }
@@ -291,7 +309,6 @@ fn the_secret_equals_that_of_the_reference() {
 #[test]
 fn pairs_once_and_connects_again_by_itself() {
     let (service, remote, dir) = paired();
-    assert_eq!(remote.state()["on"], true);
     remote.press(key::CENTER).unwrap();
     eventually("the key", || service.received() == ["06520408171003"]);
 
@@ -375,25 +392,29 @@ fn a_long_press_has_an_end() {
 }
 
 #[test]
-fn the_power_key_is_pressed_only_to_turn_the_tv_off() {
+fn the_power_key_is_pressed_only_if_the_tv_is_not_as_wanted() {
     let (service, remote, _dir) = paired();
-    remote.set_power(true).unwrap();
-    remote.set_power(false).unwrap();
+    let press = |on| remote.press_power(on, PATIENCE);
+    assert_eq!(press(true), Ok(false));
+    assert_eq!(press(false), Ok(true));
     // The TV takes a moment, and an impatient second tap must not turn it on again.
-    remote.set_power(false).unwrap();
+    assert_eq!(press(false), Ok(false));
+    let known = |on| lock(&remote.inner).on == Some(on);
     service.send(TV_ASLEEP);
-    eventually("sleep", || remote.power() == "asleep");
-    remote.set_power(false).unwrap();
-    assert_eq!(remote.set_power(true), Err(PowerError::Asleep));
-    service.send("054203089601");
-    eventually("the answer to a ping", || service.received().len() == 2);
-    assert_eq!(service.received(), ["065204081a1003", "054a03089601"]);
+    eventually("sleep", || known(false));
+    assert_eq!(press(false), Ok(false));
+    assert_eq!(press(true), Ok(true));
+    assert_eq!(press(true), Ok(false));
+    service.send(TV_ON);
+    eventually("waking up", || known(true));
+    assert_eq!(press(true), Ok(false));
+    eventually("the keys", || service.received().len() == 2);
+    assert_eq!(service.received(), [POWER_KEY; 2]);
 
-    // Asleep it may cut the connection, and the state stays known. The fake is on afterwards.
+    // What was known before the connection broke may be wrong by now.
     *lock(&service.accepts) = false;
     service.cut();
     eventually("the end", || !remote.is_ready());
-    assert_eq!(remote.power(), "asleep");
-    *lock(&service.accepts) = true;
-    eventually("waking up", || remote.power() == "on");
+    assert!(remote.press_power(true, Duration::from_millis(50)).is_err());
+    assert_eq!(service.received().len(), 2);
 }

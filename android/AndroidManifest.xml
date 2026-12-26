@@ -19,6 +19,9 @@
     <!-- Lets the phone remote open apps while another one is on screen. Granted over adb. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Lets the phone remote turn the TV on. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- From Android 11, other apps are invisible unless declared here. -->
     <queries>
         <intent>
@@ -82,6 +85,18 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Turns the screen on for the phone remote, where a wake lock may not. -->
+        <activity
+            android:name=".WakeActivity"
+            android:configChanges="colorMode|density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:turnScreenOn="true" />
 
         <provider
             android:name=".VideoProvider"

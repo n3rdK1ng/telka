@@ -25,6 +25,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -52,12 +53,17 @@ final class Remote {
     private static final String TAG = "telka";
     private static final int TOASTS = 6;
     private static final long TOAST_MS = 3500;
+    /** Long enough for Android to turn the screen on, and to keep it on from then by its own rules. */
+    private static final long WAKE_MS = 3000;
+    private static final long REQUEST_MS = 15000;
 
     private static volatile Remote instance;
 
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AudioManager audio;
+    private final PowerManager power;
+    private final PowerManager.WakeLock request;
     private final MediaSessionManager sessionManager;
     /** Null on devices without TV inputs. */
     private final TvInputManager tv;
@@ -79,6 +85,9 @@ final class Remote {
     Remote(Activity activity) {
         context = activity.getApplicationContext();
         audio = context.getSystemService(AudioManager.class);
+        power = context.getSystemService(PowerManager.class);
+        request = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "telka:request");
+        request.setReferenceCounted(false);
         sessionManager = context.getSystemService(MediaSessionManager.class);
         tv = context.getSystemService(TvInputManager.class);
         listener = new ComponentName(context, MediaListener.class);
@@ -97,14 +106,17 @@ final class Remote {
     }
 
     private void watch() {
-        IntentFilter volume = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
-        volume.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+        IntentFilter changes = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+        changes.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+        // Sent only to receivers that are registered like this one, not to those in the manifest.
+        changes.addAction(Intent.ACTION_SCREEN_ON);
+        changes.addAction(Intent.ACTION_SCREEN_OFF);
         context.registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 changed();
             }
-        }, volume);
+        }, changes);
         if (tv != null) {
             tv.registerCallback(new Inputs(), main);
         }
@@ -172,6 +184,49 @@ final class Remote {
             Log.w(TAG, "cannot start " + intent, e);
             return "Android refused: " + e.getMessage();
         }
+    }
+
+    // Power
+
+    /** Whether the TV is on. It is also on while a screensaver runs. */
+    boolean awake() {
+        return power.isInteractive();
+    }
+
+    /** Keeps the processor running while a phone waits for the TV to wake up. */
+    void stayRunning() {
+        request.acquire(REQUEST_MS);
+    }
+
+    void stopRunning() {
+        if (request.isHeld()) {
+            request.release();
+        }
+    }
+
+    /**
+     * Turns the screen on like an alarm clock does. This takes the same way through Android's power
+     * manager as the wake-up key, at once and from the background. The lock is deprecated in favour of
+     * {@link WakeActivity}, but that one depends on more. Android 14 and later want the TURN_SCREEN_ON
+     * permission for the lock, and ignore it otherwise.
+     */
+    @SuppressWarnings("deprecation")
+    String wakeByLock() {
+        try {
+            PowerManager.WakeLock lock = power.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                            | PowerManager.ON_AFTER_RELEASE,
+                    "telka:wake");
+            lock.acquire(WAKE_MS);
+            return "";
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot take a wake lock", e);
+            return "Android refused: " + e.getMessage();
+        }
+    }
+
+    String wakeByActivity() {
+        return start(new Intent(context, WakeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
     }
 
     // TV inputs. Listing and showing them is in TvInputs.

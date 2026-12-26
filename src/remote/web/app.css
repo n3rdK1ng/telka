@@ -67,8 +67,8 @@ button:disabled { color: var(--faint); opacity: .5; cursor: default; }
 
 /* Frame */
 
-#app { max-width: 460px; margin: 0 auto; padding: env(safe-area-inset-top) var(--side) var(--nav); }
-header { height: 56px; display: flex; align-items: center; position: relative; }
+#app { max-width: 460px; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; padding: env(safe-area-inset-top) var(--side) var(--nav); }
+header { flex: none; height: 56px; display: flex; align-items: center; position: relative; }
 /* The proportions come from scripts/brand.py. */
 .logo { display: flex; align-items: center; gap: 5px; font-size: 20px; letter-spacing: -0.02em; }
 .logo svg { width: 16px; height: 14px; }
@@ -76,9 +76,10 @@ header { height: 56px; display: flex; align-items: center; position: relative; }
   margin-left: auto; padding-right: 8px; font-size: 13px; color: var(--muted);
   opacity: 0; transition: opacity 200ms ease;
 }
-:is(.offline, .asleep) #connection { opacity: 1; }
+.offline #connection { opacity: 1; }
 #power { transition: transform 140ms var(--ease-out), color 200ms ease; }
 .asleep #power { color: var(--faint); }
+#power:disabled { opacity: 1; color: var(--faint); }
 #menu-button { margin-right: -12px; }
 
 /* Grows out of the button that opens it. */
@@ -104,6 +105,26 @@ nav button {
   font-size: 13px; font-weight: 500; color: var(--faint);
 }
 nav button[aria-selected=true] { color: var(--text); }
+
+/* The TV is off. This takes the place of what is playing, so the pad below stays where it is. */
+
+#off {
+  flex: none; min-height: 194px; display: flex; flex-direction: column; padding: 16px;
+  border: 1px solid var(--line-strong); border-radius: 16px;
+  transition: opacity 200ms var(--ease-out);
+}
+@starting-style { #off { opacity: 0; } }
+#off h2 { font-size: 20px; letter-spacing: -0.03em; }
+#off p { margin: 4px 0 20px; font-size: 14px; color: var(--muted); text-wrap: pretty; }
+#off p.error { color: var(--accent); }
+#off button { width: 100%; height: 52px; margin-top: auto; border-radius: 12px; font-size: 15px; font-weight: 600; }
+#off button:disabled { opacity: 1; background: var(--line); border-color: var(--line); color: var(--muted); }
+#turn-on { transition: transform 140ms var(--ease-out), background-color 200ms ease, color 200ms ease; }
+:is(#remote, #launch, nav button) { transition: opacity 200ms ease; }
+.asleep :is(#remote, #launch, nav button) { opacity: .3; }
+.asleep .screen { visibility: hidden; }
+.asleep #launch { padding-top: 28px; }
+.asleep :is(#playing, #remote .notice) { display: none; }
 
 /* Now playing. Its height is the same whether or not something plays. */
 
@@ -160,7 +181,7 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 
 /* Remote. It fills the screen, with the keys at the bottom, near the thumb. */
 
-#remote { display: flex; flex-direction: column; min-height: calc(100dvh - 56px - env(safe-area-inset-top) - var(--nav)); }
+#remote { flex: 1; display: flex; flex-direction: column; }
 .pad-area { flex: 1; display: flex; flex-direction: column; }
 .screen { height: 36px; margin: 20px 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #screen-text { font-size: 13px; color: var(--muted); }

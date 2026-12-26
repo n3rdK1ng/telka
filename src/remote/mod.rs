@@ -13,6 +13,7 @@ mod auth;
 mod http;
 mod link;
 pub mod player;
+mod power;
 mod system;
 
 use std::io::Write;
@@ -38,7 +39,8 @@ use auth::{Auth, CODE_LIFETIME, Refusal, is_local};
 use http::{Request, Response};
 use link::Link;
 use player::{PlayerCommand, PlayerControl};
-use system::{Connector, PowerError, SystemRemote, key};
+use power::Wake;
+use system::{Connector, SystemRemote, key};
 
 /// Requests handled at once. A browser opens up to six connections.
 const MAX_REQUESTS: usize = 24;
@@ -65,6 +67,12 @@ pub trait Host: Send + Sync + 'static {
     fn open(&self, link: &Link) -> Result<(), String>;
     fn inputs(&self) -> Result<Value, String>;
     fn switch_input(&self, id: &str) -> Result<(), String>;
+    /// Whether the TV is on, rather than asleep with its screen off.
+    fn awake(&self) -> bool;
+    /// Keeps the processor from sleeping, for as long as it takes to wake the TV.
+    fn stay_running(&self, running: bool);
+    /// Asks for the screen to be turned on. Whether that works, only [`Host::awake`] tells.
+    fn wake(&self, how: Wake) -> Result<(), String>;
     /// A JSON object with everything that the page shows live. Equal when nothing has changed.
     fn state(&self) -> Result<Value, String>;
     /// Milliseconds on the clock that `media.updated` in the state refers to.
@@ -108,6 +116,8 @@ pub struct Server {
     /// The answer to requests under any other name.
     wrong_name: String,
     events: Sender<Event>,
+    /// When the TV was last turned on or off from here. Held while that takes.
+    switched: Mutex<Option<Instant>>,
     requests: AtomicUsize,
 }
 
@@ -145,6 +155,7 @@ impl Server {
                 None => "Open the remote by the TV's IP address.".into(),
             },
             events,
+            switched: Mutex::new(None),
             requests: AtomicUsize::new(0),
         });
         spawn("remote-events", {
@@ -401,25 +412,14 @@ impl Server {
                 }
                 done(self.system.edit(delete, &text, enter))
             }
-            ("GET", "/api/power") => Ok(Response::json(
-                200,
-                &json!({ "state": self.system.power() }),
-            )),
+            ("GET", "/api/power") => Ok(Response::json(200, &json!({ "state": self.power() }))),
             ("POST", "/api/power") => {
                 let Power { on } = body(request)?;
-                match self.system.set_power(on) {
-                    Ok(()) => Ok(Response::json(
-                        200,
-                        &json!({ "state": self.system.power() }),
-                    )),
-                    Err(PowerError::Failed(error)) => Err(failed(error)),
-                    Err(PowerError::Asleep) => {
-                        let error = "The TV is asleep, and telka sleeps with it. Turn it on with its own remote.";
-                        let answer =
-                            json!({ "error": error, "state": "asleep", "needs": "wake-helper" });
-                        Err(Response::json(409, &answer))
-                    }
-                }
+                let answer = self.switch(on).map_err(|error| {
+                    let state = self.power();
+                    Response::json(409, &json!({ "error": error, "state": state }))
+                })?;
+                Ok(Response::json(200, &answer))
             }
             ("POST", "/api/system/pair/start") => {
                 let lifetime = self.system.start_pairing().map_err(failed)?;
@@ -583,6 +583,7 @@ impl Server {
 
     fn state(&self) -> Result<Value, String> {
         let mut state = self.host.state()?;
+        state["power"] = json!(self.power());
         state["apps"] = json!(lock(&self.catalog).revision());
         state["player"] = json!(self.player.state());
         state["system"] = self.system.state();
@@ -622,8 +623,9 @@ impl Server {
                     thread::sleep(Duration::from_millis(40));
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    // The only way to notice a phone that vanished.
-                    listeners.retain_mut(|stream| stream.write_all(b":\n\n").is_ok());
+                    // The only way to notice a phone that vanished, and for the phone, that the TV did.
+                    let alive = b"event: alive\ndata: 1\n\n";
+                    listeners.retain_mut(|stream| stream.write_all(alive).is_ok());
                     if !listeners.is_empty() {
                         self.system.touch();
                     }
@@ -644,6 +646,9 @@ impl Server {
                 }
             };
             let message = format!("data: {}\n\n", self.stamped(state.clone()));
+            if state["power"] == "on" && sent["power"] == "asleep" {
+                self.system.hurry();
+            }
             if state != sent {
                 listeners.retain_mut(|stream| stream.write_all(message.as_bytes()).is_ok());
                 sent = state;
