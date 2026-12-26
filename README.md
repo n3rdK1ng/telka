@@ -1,8 +1,8 @@
 # telka
 
 A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
-browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled
-from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
+browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled,
+and control the TV, from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
 [mpv](https://mpv.io), or on Android in telka itself.
 
 ![Home screen](docs/tv-home.png)
@@ -276,8 +276,8 @@ adb -s $TV shell am force-stop dev.telka
 
 ![Remote](docs/remote.png) ![Apps](docs/remote-apps.png)
 
-telka serves a web page to phones on the same network: a D-pad for telka itself, app and HDMI
-input switching, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
+telka serves a web page to phones on the same network: a D-pad and a keyboard, app and HDMI
+input switching, power off, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
 hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`, and a QR
 code of it. Open it and type the code that appears on the TV. "Add to Home Screen" makes it look
@@ -291,6 +291,27 @@ something in the network has to point it at the TV, or at a reverse proxy. A pro
 private address and pass on the `Host` header as the browser sent it, port included. If it adds
 HTTPS, `X-Forwarded-Proto: https` makes the cookie `Secure`. Each name is paired on its own, because
 browsers keep cookies per name.
+
+**Other apps.** Android lets no app press keys in another, but the TV's own "Android TV Remote
+Service", which Google's phone remote uses, can. telka connects to it from the TV itself. Press
+"Connect" under "Control other apps" on the phone, and type the code that the TV then shows. This is
+needed once, for all phones. From then on:
+
+- The pad, Back and Home go to whatever app is on screen. Hold OK or Back for a long press. While
+  telka is on screen, they move telka directly, as before.
+- The keyboard button opens a field whose text appears on the TV while you type. The button has a dot
+  when the TV reports a text field. Not every app reports one, so it can always be tried.
+- The volume buttons act like those of the TV's own remote, which matters for sound over HDMI.
+- An app that does not tell Android what it plays gets the media keys, rewind and fast-forward too.
+- The power button turns the TV off. Turning it on is impossible from the page, because telka sleeps
+  with the TV.
+
+telka is connected only while a phone has the page open, and for a minute after. Some TVs offer to use
+the phone's keyboard instead of their own for as long as a remote is connected.
+
+telka talks only to this service on the TV itself, on ports 6467 (pairing) and 6466. It remembers the
+service's public key when pairing, and connects to no other later. If the service gets a new key, for
+example because its data was cleared, the page asks to connect again.
 
 Two permissions can only be granted over adb, once:
 
@@ -308,8 +329,9 @@ Android 10 and older refuse the second one on devices that call themselves low o
 pairing page. Behind a reverse proxy, only the proxy can check who is asking. A code is valid for
 two minutes; five wrong ones block pairing for a minute. Pages from other origins are refused. The
 connection is plain HTTP, so anyone able to read the traffic in your network could copy a phone's
-token. The INTERNET permission is used for this server only. Clearing telka's data forgets all
-phones.
+token, or read what is typed on it, passwords included. The INTERNET permission is used for this
+server and for the TV's own remote service only. Clearing telka's data forgets all phones, and the
+pairing with that service.
 
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
 is `{"error": "message for the user"}` with a 4xx or 5xx status.
@@ -321,7 +343,12 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/unpair` | Forgets this phone |
 | `GET /api/state` | What is playing, volume, permissions, whether telka is on screen |
 | `GET /api/events` | The same as server-sent events, whenever it changes |
-| `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home; `"repeat": true` while it is held |
+| `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home; `"repeat": true` while it is held. In other apps `"hold": "start"`, then `"end"`, for a long press |
+| `POST /api/text` | `{"delete", "text", "enter"}`, all optional: deletes so many characters, inserts text, presses Enter; in other apps only |
+| `GET /api/power` | `{"state"}`: on, asleep or unknown |
+| `POST /api/power` | `{"on": false}` turns the TV off. `{"on": true}` while it sleeps: 409 with `"state": "asleep", "needs": "wake-helper"` |
+| `POST /api/system/pair/start` | Makes the TV's remote service show its code |
+| `POST /api/system/pair`, `POST /api/system/pair/cancel` | `{"code": "12AB34"}`; takes the code off the screen |
 | `POST /api/front` | Brings telka to the front |
 | `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, with `hidden`, `pinned` and `home`; a PNG |
 | `POST /api/apps/launch` | `{"package"}` |
@@ -329,13 +356,15 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/apps/pin` | `{"pinned": ["package", …]}`, the apps to put first |
 | `GET /api/inputs`, `POST /api/inputs/switch` | HDMI and CEC inputs; `{"id"}` |
 | `POST /api/open` | `{"url"}`, a YouTube or Twitch link |
-| `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, seek with `position` in ms |
+| `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, rewind, forward, seek with `position` in ms |
 | `GET /api/media/art` | Cover of what is playing, if its app supplies one |
 | `POST /api/volume` | `{"action"}`: up, down, mute |
 | `GET /api/player` | The video open in telka: title, position, duration and tracks, or `null` |
 | `POST /api/player` | `{"action"}`: play, pause, toggle, stop, seek with `position` in ms, track with `id` |
 
-To work on the page without a TV: `cargo test demo -- --ignored --nocapture`.
+To work on the page without a TV: `cargo test demo -- --ignored --nocapture`, with
+`TELKA_DEMO_OTHER_APP=1` to see it while another app is on screen. `android/test.sh` tests the TLS
+connection to the remote service.
 
 **Tested on an Android 10 phone emulator. HDMI and CEC inputs have never been switched from the
 phone, because an emulator has none; it uses the same code as the `input` tile.** `adb logcat -s
@@ -350,7 +379,8 @@ telka` lists the inputs a TV reports whenever telka comes to the front.
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
-- The phone remote cannot move the cursor in other apps or type into them.
+- The phone remote controls other apps only on devices with the Android TV Remote Service, and cannot
+  turn the TV on.
 - There is no search and there are no recommendations.
 - Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
   one.
@@ -365,5 +395,13 @@ telka` lists the inputs a TV reports whenever telka comes to the front.
 - The fonts are Geist and Geist Mono under the [SIL Open Font License](ui/fonts/OFL.txt), cut down
   to Latin letters (65 KB). Other scripts fall back to a system font. The brands' marks come from
   [Simple Icons](https://simpleicons.org) (CC0); the trademarks belong to their owners.
+- The protocol of the Android TV Remote Service is not documented by Google. telka's own
+  implementation follows the message definitions and the behaviour of
+  [androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache License 2.0). Its
+  `polo.proto` comes from Google's
+  [google-tv-pairing-protocol](https://android.googlesource.com/platform/external/google-tv-pairing-protocol/)
+  (Apache License 2.0), its `remotemessage.proto` from
+  [androidtv-remote](https://github.com/louis49/androidtv-remote) (MIT). No code of these is
+  included.
 - Slint is licensed under GPLv3, a royalty-free license or a commercial one. Check that before
   distributing binaries.
