@@ -22,6 +22,38 @@ pub struct Config {
     pub player: Player,
     #[serde(rename = "section", default)]
     pub sections: Vec<Section>,
+    /// Packages of installed apps to leave out of the app row. Android only.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub hidden: Vec<String>,
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub remote: Remote,
+}
+
+/// The phone remote. Android only.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub struct Remote {
+    pub enabled: bool,
+    pub port: u16,
+    /// Packages of the apps for pasted links and for TV inputs. Without them, known ones are used.
+    pub youtube_app: Option<String>,
+    pub twitch_app: Option<String>,
+    pub input_app: Option<String>,
+}
+
+impl Default for Remote {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: 8080,
+            youtube_app: None,
+            twitch_app: None,
+            input_app: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -269,6 +301,18 @@ mod tests {
             package: "org.t".into(),
         };
         assert_eq!(parse(text).unwrap().sections[0].tiles, [tile]);
+    }
+
+    #[test]
+    fn parses_the_remote_and_hidden_apps() {
+        let tile = "[[section]]\nname='A'\n[[section.tile]]\nkind='app'\ntitle='T'\npackage='t'\n";
+        assert_eq!(parse(tile).unwrap().remote, Remote::default());
+        let text = format!("hidden = ['a.b']\n[remote]\nport = 9000\nyoutube_app = 'y'\n{tile}");
+        let config = parse(&text).unwrap();
+        assert_eq!(config.hidden, ["a.b"]);
+        assert!(config.remote.enabled);
+        assert_eq!(config.remote.port, 9000);
+        assert_eq!(config.remote.youtube_app.as_deref(), Some("y"));
     }
 
     #[test]
