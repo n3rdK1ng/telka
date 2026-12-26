@@ -1,4 +1,9 @@
-# telka
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo-light.svg" alt="telka" height="60">
+  </picture>
+</h1>
 
 A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
 browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled,

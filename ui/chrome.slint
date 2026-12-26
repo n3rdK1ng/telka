@@ -1,5 +1,12 @@
 import { Theme } from "theme.slint";
 
+// The mark of scripts/brand.py. It is sharp where a sixteenth of the width is a whole pixel.
+component Logo inherits Path {
+    viewbox-width: 16;
+    viewbox-height: 14;
+    commands: "M3 0h3v11h10v3H3V6H0V3h3zM8 3h8v6H8z";
+}
+
 // telka / Folder                                             Sat 26 December  16:41
 export component Header inherits Rectangle {
     // Empty on the home screen.
@@ -12,13 +19,27 @@ export component Header inherits Rectangle {
         width: root.width - 2 * Theme.margin;
         height: 48 * Theme.u;
         spacing: 20 * Theme.u;
-        Text {
-            text: "telka";
-            color: root.title == "" ? Theme.text : Theme.muted;
-            font-size: 32 * Theme.u;
-            font-weight: 600;
-            letter-spacing: -0.6 * Theme.u;
-            vertical-alignment: center;
+        Rectangle {
+            property <color> ink: root.title == "" ? Theme.text : Theme.muted;
+            width: 42 * Theme.u + word.preferred-width;
+            Logo {
+                x: 0;
+                y: 11 * Theme.u;
+                width: 32 * Theme.u;
+                height: 28 * Theme.u;
+                fill: parent.ink;
+            }
+            // Its x-height is that of the mark's crossbar.
+            word := Text {
+                x: 42 * Theme.u;
+                height: 100%;
+                text: "telka";
+                color: parent.ink;
+                font-size: 41 * Theme.u;
+                font-weight: 600;
+                letter-spacing: -0.8 * Theme.u;
+                vertical-alignment: center;
+            }
         }
         if root.title != "": Path {
             width: 14 * Theme.u;
@@ -32,9 +53,9 @@ export component Header inherits Rectangle {
             horizontal-stretch: 1;
             text: root.title;
             color: Theme.text;
-            font-size: 32 * Theme.u;
+            font-size: 41 * Theme.u;
             font-weight: 600;
-            letter-spacing: -0.6 * Theme.u;
+            letter-spacing: -0.8 * Theme.u;
             vertical-alignment: center;
             overflow: elide;
         }
