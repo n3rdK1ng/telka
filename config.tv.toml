@@ -23,6 +23,12 @@ title = "PlayStation 5"
 input = "com.mediatek.tvinput/.hdmi.HDMIInputService/HDMI100004"
 port = 1
 
+# Films from a USB drive or the TV's storage play in hearth. The name of a drive is in /storage.
+# [[section.tile]]
+# kind = "library"
+# title = "Films"
+# path = "/storage/1234-ABCD/Films"
+
 # SmartTube
 [[section.tile]]
 kind = "app"

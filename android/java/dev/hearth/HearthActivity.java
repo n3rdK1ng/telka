@@ -8,7 +8,6 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -209,22 +208,6 @@ public final class HearthActivity extends NativeActivity {
         }
     }
 
-    private static byte[] render(Drawable drawable, int width, int height, int radius) {
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bitmap);
-        if (radius > 0) {
-            Path corners = new Path();
-            corners.addRoundRect(0, 0, width, height, radius, radius, Path.Direction.CW);
-            canvas.clipPath(corners);
-        }
-        drawable.setBounds(0, 0, width, height);
-        drawable.draw(canvas);
-        ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
-        bitmap.copyPixelsToBuffer(pixels);
-        bitmap.recycle();
-        return pixels.array();
-    }
-
     /** Adds a subtitle file, in SubRip format, to the video that {@link #openVideo} opens next. */
     void addSubtitles(String tag, String text) {
         MediaItem.SubtitleConfiguration file = VideoPlayer.subtitles(tag, text);
@@ -257,7 +240,7 @@ public final class HearthActivity extends NativeActivity {
         runOnUiThread(video::close);
     }
 
-    /** Unmaps the APKs that labels and pictures were read from: tens of megabytes. */
+    /** Unmaps the APKs that labels and icons were read from: tens of megabytes. */
     void releaseApks() {
         Runtime.getRuntime().gc();
     }

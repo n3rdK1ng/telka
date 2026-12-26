@@ -47,8 +47,8 @@ const COOKIE_AGE: u32 = 400 * 24 * 60 * 60;
 
 /// What the server needs from the TV. Errors are messages for the user.
 pub trait Host: Send + Sync + 'static {
-    /// Drives hearth's own navigation.
-    fn press(&self, action: Action) -> Result<(), String>;
+    /// Drives hearth itself. `repeat` is true while a button is held.
+    fn press(&self, action: Action, repeat: bool) -> Result<(), String>;
     /// Shows a pairing code on the TV, or hides it. `paired` tells whether any phone is paired.
     fn show_code(&self, code: Option<&str>, paired: bool);
     /// The catalog was changed from the phone.
@@ -283,6 +283,8 @@ impl Server {
         #[derive(Deserialize)]
         struct Key {
             key: String,
+            #[serde(default)]
+            repeat: bool,
         }
         #[derive(Deserialize)]
         struct Package {
@@ -328,8 +330,9 @@ impl Server {
                 Ok(Response::json(200, &json!({})).with("Set-Cookie", cookie("", 0)))
             }
             ("POST", "/api/key") => {
-                let Key { key } = body(request)?;
-                done(self.host.press(action(&key).ok_or_else(bad_request)?))
+                let Key { key, repeat } = body(request)?;
+                let action = action(&key).ok_or_else(bad_request)?;
+                done(self.host.press(action, repeat))
             }
             ("POST", "/api/front") => done(self.host.front()),
             ("GET", "/api/apps") => {
@@ -401,10 +404,7 @@ impl Server {
             }
             ("POST", "/api/player") => {
                 let command: PlayerCommand = body(request)?;
-                let result = self.player.command(command);
-                result.map_err(|error| Response::error(501, &error))?;
-                self.changed();
-                Ok(Response::json(200, &json!({})))
+                done(self.player.command(command))
             }
             _ => Err(not_found()),
         }

@@ -12,6 +12,7 @@ use slint::{Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, Vec
 use crate::history::{History, Mark};
 use crate::input::{self, Action};
 use crate::player::{Command, Effect, Overlay, Player, Track, time_text};
+use crate::remote::{self, player::Shared};
 use crate::subtitles;
 use crate::ui::{self, PlayerData, Shell, SubtitlePicture, TrackData, in_background, with_shell};
 
@@ -20,8 +21,13 @@ const RELEASE: Duration = Duration::from_millis(250);
 /// Progress reports, two per second, between saves to storage.
 const SAVE_EVERY: u32 = 60;
 
+/// What the phone remote sees of the player, and how it controls it.
+pub static SHARED: Shared = Shared::new(command);
+
 #[derive(Default)]
 pub struct Playback {
+    /// Another app is in front, and the decoders are released. The remote is about that app then.
+    pub behind: bool,
     player: Option<Player>,
     /// Grows with every video, so that late reports about an earlier one can be told apart.
     session: jint,
@@ -183,6 +189,10 @@ impl Shell {
 
     pub fn render_player(&self) {
         let player = self.playback.player.as_ref();
+        let shared = player.filter(|player| player.is_open() && !self.playback.behind);
+        if SHARED.update(shared.map(Player::state)) {
+            remote::changed();
+        }
         let window = self.window();
         window.set_playing(player.is_some_and(Player::is_open));
         let mut data = PlayerData::default();

@@ -1,8 +1,9 @@
 # hearth
 
-A TV launcher driven by a remote or keyboard: rows of tiles that start programs or browse
-folders of videos. It sends nothing over the network. Written in Rust with [Slint](https://slint.dev);
-videos play in [mpv](https://mpv.io), or on Android in hearth itself.
+A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
+browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled
+from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
+[mpv](https://mpv.io), or on Android in hearth itself.
 
 ![Home screen](docs/tv-home.png)
 
@@ -114,13 +115,17 @@ there.
 | ![Home, a large tile focused](docs/tv-home.png) | ![Home, a small tile focused](docs/tv-more.png) |
 | ![All apps](docs/tv-apps.png) | ![Folder browser](docs/tv-folder.png) |
 
-**Tested only on arm64 emulators at 1080p: a phone image with Android 10 and an Android TV image
-with Android 14. Never on a TV. The 32-bit ARM build has been linked but never run.** Emulators decode
-in software, so speed and the formats a TV supports are unknown.
+These are from a desktop with a [pretend TV](demo/README.md).
+
+**An earlier version ran on one TV with Android 10 and a 32-bit system, input switching included, but
+without the phone remote and the video player. Those were tested only on arm64 emulators at 1080p.
+Emulators decode in software, so speed and the formats a TV supports are unknown.**
 
 ### Videos
 
-![A video with the track menu](docs/android-player-tracks.png)
+| | |
+| --- | --- |
+| ![A video with its bar](docs/android-player.png) | ![Sound and subtitles](docs/android-player-tracks.png) |
 
 | Key | While a video plays |
 | --- | --- |
@@ -129,8 +134,12 @@ in software, so speed and the formats a TV supports are unknown.
 | Up, Down | Show the bar, then choose sound and subtitles |
 | Back, Stop | Return to the folder |
 
+The [phone remote](#phone-remote) does the same, and shows the position and the tracks.
+
 hearth remembers how far each file was played and offers to resume. The folder shows a progress
 bar, or a check mark once 95 % has been seen.
+
+![Resume](docs/android-player-resume.png)
 
 Files are decoded by the device's own decoders through [Media3](https://developer.android.com/media/media3)
 (ExoPlayer), so what plays depends on the TV. hearth reads mkv, webm, mp4, m4v, mov and avi. Sound
@@ -271,6 +280,8 @@ hides apps from "All apps" and pins them to its start; the home screen follows t
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`. Open it
 and type the code that appears on the TV. "Add to Home Screen" makes it look like an app.
 
+![Pairing](docs/remote-pairing.png)
+
 Two permissions can only be granted over adb, once:
 
 ```sh
@@ -299,7 +310,7 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/unpair` | Forgets this phone |
 | `GET /api/state` | What is playing, volume, permissions, whether hearth is on screen |
 | `GET /api/events` | The same as server-sent events, whenever it changes |
-| `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home |
+| `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home; `"repeat": true` while it is held |
 | `POST /api/front` | Brings hearth to the front |
 | `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, with `hidden`, `pinned` and `home`; a PNG |
 | `POST /api/apps/launch` | `{"package"}` |
@@ -310,7 +321,8 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, seek with `position` in ms |
 | `GET /api/media/art` | Cover of what is playing, if its app supplies one |
 | `POST /api/volume` | `{"action"}`: up, down, mute |
-| `GET /api/player`, `POST /api/player` | hearth's own player. **There is none yet: `null` and 501.** See [`player.rs`](src/remote/player.rs) |
+| `GET /api/player` | The video open in hearth: title, position, duration and tracks, or `null` |
+| `POST /api/player` | `{"action"}`: play, pause, toggle, stop, seek with `position` in ms, track with `id` |
 
 To work on the page without a TV: `cargo test demo -- --ignored --nocapture`.
 

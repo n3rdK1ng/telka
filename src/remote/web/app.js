@@ -199,7 +199,7 @@ const ARROWS = ['up', 'down', 'left', 'right'];
 
 for (const button of document.querySelectorAll('[data-key]')) {
   const { key } = button.dataset;
-  onPress(button, (repeat) => enqueue('key', { key }, repeat), ARROWS.includes(key));
+  onPress(button, (repeat) => enqueue('key', { key, repeat }, repeat), ARROWS.includes(key));
 }
 
 let volumeCheck;
@@ -222,7 +222,7 @@ document.addEventListener('keydown', (event) => {
   const key = KEYBOARD[event.key];
   if (!key || $('app').hidden || $('remote').hidden || $('sheet').open || event.target !== document.body) return;
   event.preventDefault();
-  if (!event.repeat || ARROWS.includes(key)) enqueue('key', { key }, event.repeat);
+  if (!event.repeat || ARROWS.includes(key)) enqueue('key', { key, repeat: event.repeat }, event.repeat);
 });
 
 for (const button of document.querySelectorAll('[data-front]')) {
@@ -248,7 +248,7 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 /** hearth's own player, if it is open, or the app that Android says is playing. */
 function playing() {
   if (state?.player) {
-    return { ...state.player, own: true, app: 'hearth', artist: '', speed: state.player.playing ? 1 : 0, canSeek: true };
+    return { ...state.player, own: true, app: 'hearth', artist: '', speed: state.player.playing && !state.player.loading ? 1 : 0, canSeek: true };
   }
   return state?.media ?? null;
 }
@@ -350,6 +350,7 @@ function renderTracks(tracks) {
     make('div', {}, make('span', {}, name), ...found.map((track) => make('button', {
       className: 'button',
       ariaPressed: String(track.selected),
+      disabled: !track.supported,
       onclick: () => control('track', { id: track.id }),
     }, track.name)))));
 }

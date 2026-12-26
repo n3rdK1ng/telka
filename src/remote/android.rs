@@ -169,14 +169,14 @@ fn candidates(configured: Option<&String>, usual: &[&str]) -> String {
 }
 
 impl Host for AndroidHost {
-    fn press(&self, action: Action) -> Result<(), String> {
+    fn press(&self, action: Action, repeat: bool) -> Result<(), String> {
         if !self.call(|env, remote| remote.foreground(env))? {
             return match action {
                 Action::Home => self.front(),
                 _ => Err("Another app is on screen. The pad only moves hearth.".into()),
             };
         }
-        slint::invoke_from_event_loop(move || ui::press(action)).map_err(|e| e.to_string())
+        slint::invoke_from_event_loop(move || ui::press(action, repeat)).map_err(|e| e.to_string())
     }
 
     fn show_code(&self, code: Option<&str>, paired: bool) {

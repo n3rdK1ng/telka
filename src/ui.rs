@@ -44,6 +44,8 @@ pub struct Shell {
     clock: Timer,
     #[cfg(target_os = "android")]
     pub apps: Apps,
+    #[cfg(all(debug_assertions, not(target_os = "android")))]
+    pub demo: crate::demo::Demo,
     #[cfg(target_os = "android")]
     pub playback: Playback,
     /// Open videos in another app.
@@ -138,6 +140,9 @@ pub fn press(action: Action, repeat: bool) {
         if shell.nav.notice().is_none() && shell.player_key(action, repeat) {
             return;
         }
+        if action == Action::Select {
+            shell.window.invoke_press();
+        }
         let effect = shell.nav.handle(action);
         shell.apply(effect);
     });
@@ -177,6 +182,8 @@ impl Shell {
             clock: Timer::default(),
             #[cfg(target_os = "android")]
             apps: Apps::default(),
+            #[cfg(all(debug_assertions, not(target_os = "android")))]
+            demo: Default::default(),
             #[cfg(target_os = "android")]
             playback: Playback::default(),
             #[cfg(target_os = "android")]
@@ -554,21 +561,21 @@ mod tests {
             let (action, sign) = [(Action::Right, 1), (Action::Left, -1)][line % 2];
             for _ in 0..4 {
                 let before = column();
-                press(action);
+                press(action, false);
                 assert_eq!(column() as isize, before as isize + sign);
                 run_for(33);
             }
-            press(Action::Down);
+            press(Action::Down, false);
             run_for(33);
         }
         assert_eq!(column(), 39);
         assert!(!run_for(220), "everything settles after the last key");
 
         // The same for changing the view, also when going back at once.
-        press(Action::Down);
-        press(Action::Select);
+        press(Action::Down, false);
+        press(Action::Select, false);
         assert!(run_for(50));
-        press(Action::Back);
+        press(Action::Back, false);
         assert!(run_for(50));
         assert!(!run_for(300));
     }

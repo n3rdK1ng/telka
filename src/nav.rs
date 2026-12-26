@@ -390,6 +390,7 @@ impl Nav {
                 return self.select(tile);
             }
             Action::Back | Action::Home => self.grid = None,
+            _ => {}
         }
         None
     }

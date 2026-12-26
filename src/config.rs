@@ -19,6 +19,11 @@ const ANDROID_CONFIG: &str = include_str!("../android/config.default.toml");
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    /// Android: leave out tiles for apps and inputs that the TV does not have, instead of
+    /// showing them as missing.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub hide_missing: bool,
     #[serde(default, deserialize_with = "player")]
     pub player: Player,
     #[serde(rename = "section", default)]

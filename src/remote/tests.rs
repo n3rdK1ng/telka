@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Read};
 use std::sync::atomic::AtomicBool;
 
-use super::player::{PlayerState, Track, TrackKind, Unavailable};
+use super::player::{PlayerState, Shared, Track, TrackKind};
 use super::*;
 use crate::catalog::Prefs;
 use crate::config::{Section, Tile};
@@ -19,7 +19,7 @@ impl FakeTv {
 }
 
 impl Host for FakeTv {
-    fn press(&self, action: Action) -> Result<(), String> {
+    fn press(&self, action: Action, _: bool) -> Result<(), String> {
         self.log(format!("press {action:?}"));
         Ok(())
     }
@@ -90,6 +90,8 @@ impl Host for FakeTv {
         Ok(())
     }
 }
+
+static NO_VIDEO: Shared = Shared::new(|_| {});
 
 struct Fixture {
     server: Arc<Server>,
@@ -173,7 +175,7 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        start(0, Box::new(Unavailable))
+        start(0, Box::new(&NO_VIDEO))
     }
 
     fn connect(&self, request: &str) -> TcpStream {
@@ -249,7 +251,7 @@ fn a_paired_phone_drives_the_tv() {
     let seek = r#"{"action":"seek","position":5000}"#;
     assert_eq!(post("/api/media", seek), 200);
     assert_eq!(post("/api/inputs/switch", r#"{"id":"HW5"}"#), 409);
-    assert_eq!(post("/api/player", r#"{"action":"pause"}"#), 501);
+    assert_eq!(post("/api/player", r#"{"action":"pause"}"#), 409);
     assert_eq!(
         *lock(&tv.log),
         [
@@ -353,10 +355,12 @@ impl PlayerControl for FakePlayer {
             kind,
             name: name.into(),
             selected,
+            supported: true,
         };
         std::env::var_os("HEARTH_DEMO_PLAYER").map(|_| PlayerState {
             title: "Vesničko má středisková (1985)".into(),
             playing: self.0.load(Ordering::Relaxed),
+            loading: false,
             position: 2_520_000,
             duration: 5_880_000,
             tracks: vec![

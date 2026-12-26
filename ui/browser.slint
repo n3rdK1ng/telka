@@ -4,12 +4,16 @@ import { Glyph, Icon } from "glyph.slint";
 export struct EntryData {
     name: string,
     folder: bool,
+    watched: bool,
+    // How much was played, from 0 to 1. 0 if there is nothing to resume.
+    progress: float,
 }
 
 component EntryRow inherits Rectangle {
     in property <EntryData> entry;
     // On the white highlight.
     in property <bool> inverted;
+    property <bool> begun: root.entry.progress > 0;
 
     Icon {
         x: 28 * Theme.u;
@@ -20,14 +24,35 @@ component EntryRow inherits Rectangle {
     }
     Text {
         x: 84 * Theme.u;
-        width: parent.width - 112 * Theme.u;
+        width: parent.width - (root.begun ? 324 : root.entry.watched ? 164 : 112) * Theme.u;
         height: parent.height;
         text: root.entry.name;
-        color: root.inverted ? Theme.on-ember : Theme.text;
+        color: root.inverted ? Theme.on-ember : root.entry.watched ? Theme.muted : Theme.text;
         font-size: 30 * Theme.u;
         font-weight: 500;
         overflow: elide;
         vertical-alignment: center;
+    }
+    if root.begun: Rectangle {
+        x: parent.width - self.width - 28 * Theme.u;
+        width: 180 * Theme.u;
+        height: 4 * Theme.u;
+        background: (root.inverted ? Theme.on-ember : Theme.text).with-alpha(20%);
+        Rectangle {
+            x: 0px;
+            width: max(parent.height, parent.width * min(root.entry.progress, 1));
+            background: root.inverted ? Theme.on-ember : Theme.text;
+        }
+    }
+    if root.entry.watched && !root.begun: Path {
+        x: parent.width - self.width - 28 * Theme.u;
+        width: 22 * Theme.u;
+        height: 16 * Theme.u;
+        stroke: root.inverted ? Theme.on-ember : Theme.muted;
+        stroke-width: 2.5 * Theme.u;
+        viewbox-width: 22;
+        viewbox-height: 16;
+        commands: "M 1 8 L 8 15 L 21 1";
     }
 }
 

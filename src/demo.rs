@@ -83,13 +83,13 @@ fn step(mut steps: VecDeque<String>) {
     };
     let mut wait = 0;
     match word.as_str() {
-        "up" => ui::press(Action::Up),
-        "down" => ui::press(Action::Down),
-        "left" => ui::press(Action::Left),
-        "right" => ui::press(Action::Right),
-        "ok" => ui::press(Action::Select),
-        "back" => ui::press(Action::Back),
-        "home" => ui::press(Action::Home),
+        "up" => ui::press(Action::Up, false),
+        "down" => ui::press(Action::Down, false),
+        "left" => ui::press(Action::Left, false),
+        "right" => ui::press(Action::Right, false),
+        "ok" => ui::press(Action::Select, false),
+        "back" => ui::press(Action::Back, false),
+        "home" => ui::press(Action::Home, false),
         "notice" => with_shell(|shell| {
             shell.nav.show_notice(
                 "PlayStation 5 was not found. Check that it is connected and switched on.",

@@ -17,7 +17,7 @@ pub enum Action {
     FastForward,
 }
 
-/// The key table for everything that Slint reports. Keys are the characters Slint reports; non-printable keys are
+/// The key table for everything that Slint reports. Keys are characters; non-printable keys are
 /// control or private-use characters, as listed in `slint::platform::Key`.
 pub const KEYS: &[(char, Action)] = &[
     ('\u{F700}', Action::Up),

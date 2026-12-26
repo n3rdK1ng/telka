@@ -18,10 +18,12 @@ use crate::catalog::{Catalog, Prefs};
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
-use crate::nav::{Job, Nav, Snapshot};
-use crate::playback::Playback;
+use crate::nav::{Job, Nav, Screen, Snapshot};
+use crate::playback::{self, Playback};
+use crate::remote::{self, lock};
 use crate::subtitles::Subtitles;
-use crate::ui::{self, Shell, in_background, with_shell};
+use crate::tv_input::{self, Input};
+use crate::ui::{self, Glyph, Shell, in_background, with_shell};
 
 /// Twice the size on screen would only cost memory.
 const ICON: u32 = 48;
@@ -38,6 +40,9 @@ bind_java_type! {
         fn icon(package: JString, size: jint) -> jbyte[],
         fn release_apks(),
         fn storage_allowed() -> jboolean,
+        fn inputs() -> JString,
+        fn open_input(id: JString, preferred_app: JString) -> JString,
+        fn open_settings() -> JString,
         fn add_subtitles(tag: JString, text: JString),
         fn open_video(session: jint, path: JString, title: JString, from: jlong),
         fn set_playing(session: jint, playing: jboolean),
@@ -56,12 +61,8 @@ fn android_main(app: AndroidApp) {
 }
 
 fn run(app: AndroidApp) -> Result<(), String> {
-    let activity = Activity::new(&app).map_err(|e| e.to_string())?;
-    let state_file = app
-        .internal_data_path()
-        .ok_or("no data directory")?
-        .join("state.toml");
-    let history_file = state_file.with_file_name("history.toml");
+    let data_dir = app.internal_data_path().ok_or("no data directory")?;
+    let state_file = data_dir.join("state.toml");
     let config_file = app
         .external_data_path()
         .unwrap_or_default()
@@ -78,7 +79,10 @@ fn run(app: AndroidApp) -> Result<(), String> {
         let state_file = state_file.clone();
         move |event: &PollEvent<'_>| match event {
             PollEvent::Main(MainEvent::Resume { .. }) => {
-                with_shell(|shell| shell.start_clock());
+                with_shell(|shell| {
+                    shell.start_clock();
+                    shell.playback.behind = false;
+                });
                 refresh_apps(&activity);
                 with_shell(|shell| shell.show_remote_hint(port));
             }
@@ -87,7 +91,10 @@ fn run(app: AndroidApp) -> Result<(), String> {
                 shell.playback.save();
                 shell.save(&state_file);
             }),
-            PollEvent::Main(MainEvent::Stop) => with_shell(|shell| shell.stop_clock()),
+            PollEvent::Main(MainEvent::Stop) => with_shell(|shell| {
+                shell.stop_clock();
+                shell.playback.behind = true;
+            }),
             _ => {}
         }
     };
@@ -98,8 +105,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
     let prefs = Prefs::load(&data_dir.join("apps.toml"));
     let catalog = Catalog::new(state.apps, &config.sections, config.hidden.clone(), prefs);
     let catalog = Arc::new(Mutex::new(catalog));
-    // A video player of hearth's own takes the place of `Unavailable`.
-    let player = Box::new(player::Unavailable);
+    let player = Box::new(&playback::SHARED);
     let remote_error = remote::start(&activity, &config, &data_dir, catalog.clone(), player).err();
     let apps = Apps {
         configured: config.sections,
@@ -112,8 +118,9 @@ fn run(app: AndroidApp) -> Result<(), String> {
     nav.set_apps(apps.grid());
     let mut shell = Shell::new(nav, activity)?;
     shell.apps = apps;
-    shell.playback = Playback::new(history_file);
+    shell.playback = Playback::new(data_dir.join("history.toml"));
     shell.external_player = config.player.external;
+    shell.show_rows();
     let effect = shell.nav.restore(state.snapshot);
     shell.apply(effect);
     if let Some(error) = config_error.or(remote_error) {

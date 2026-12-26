@@ -1,0 +1,365 @@
+import { Theme } from "theme.slint";
+import { Hint } from "chrome.slint";
+
+export struct TrackData {
+    label: string,
+    selected: bool,
+}
+
+export struct SubtitlePicture {
+    picture: image,
+    // Fractions of the window.
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+}
+
+export struct PlayerData {
+    title: string,
+    warning: string,
+    loading: bool,
+    paused: bool,
+    position: string,
+    duration: string,
+    progress: float,
+    // What covers the video: the bar, the bar with the track lists, or the question
+    // whether to resume. Nothing if none is set.
+    bar: bool,
+    tracks: bool,
+    in-subtitles: bool,
+    audio: [TrackData],
+    audio-row: int,
+    subtitles: [TrackData],
+    subtitle-row: int,
+    resume: string,
+    start-over: bool,
+}
+
+component Label inherits Text {
+    color: Theme.muted;
+    font-family: Theme.mono;
+    font-size: 22 * Theme.u;
+    letter-spacing: 2.2 * Theme.u;
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    in property <bool> selected;
+    // Leaves room for the check mark.
+    in property <bool> selectable;
+    property <color> ink: root.focused ? Theme.on-ember : Theme.text;
+    if root.selected: Path {
+        x: 28 * Theme.u;
+        width: 22 * Theme.u;
+        height: 16 * Theme.u;
+        stroke: root.ink;
+        stroke-width: 2.5 * Theme.u;
+        viewbox-width: 22;
+        viewbox-height: 16;
+        commands: "M 1 8 L 8 15 L 21 1";
+    }
+    Text {
+        x: (root.selectable ? 76 : 28) * Theme.u;
+        width: parent.width - self.x - 28 * Theme.u;
+        height: parent.height;
+        text: root.text;
+        color: root.ink;
+        font-size: 30 * Theme.u;
+        font-weight: 500;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+// A table with a gliding highlight, like the folder browser.
+component Choices inherits Rectangle {
+    in property <[TrackData]> choices;
+    in property <int> focused-row;
+    in property <bool> active: true;
+    in property <bool> selectable;
+    property <length> pitch: 72 * Theme.u;
+    property <length> scroll: max(0px, min((root.focused-row + 0.5) * root.pitch - root.height / 2,
+        root.choices.length * root.pitch + 1 * Theme.u - root.height));
+    property <length> glide: root.focused-row * root.pitch - root.scroll;
+    animate glide { duration: Theme.glide; easing: Theme.ease-out; }
+    clip: true;
+    background: Theme.background.with-alpha(70%);
+
+    for choice[index] in root.choices: Rectangle {
+        y: index * root.pitch - root.scroll;
+        height: root.pitch;
+        Rectangle {
+            y: parent.height;
+            height: 1 * Theme.u;
+            background: Theme.line;
+        }
+    }
+    if root.active: Rectangle {
+        y: root.glide;
+        height: root.pitch + 1 * Theme.u;
+        background: Theme.ember;
+    }
+    for choice[index] in root.choices: Choice {
+        y: index * root.pitch - root.scroll;
+        height: root.pitch;
+        text: choice.label;
+        selected: choice.selected;
+        selectable: root.selectable;
+        focused: root.active && index == root.focused-row;
+    }
+    Rectangle {
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+    }
+}
+
+component TrackList inherits Rectangle {
+    in property <string> title;
+    in property <[TrackData]> tracks;
+    in property <int> focused-row;
+    in property <bool> active;
+    Label {
+        x: 0px;
+        y: 0px;
+        text: root.title;
+        color: root.active ? Theme.text : Theme.muted;
+    }
+    if root.tracks.length > 0: Choices {
+        y: 48 * Theme.u;
+        height: min(6, root.tracks.length) * 72 * Theme.u + 1 * Theme.u;
+        choices: root.tracks;
+        focused-row: root.focused-row;
+        active: root.active;
+        selectable: true;
+    }
+    if root.tracks.length == 0: Text {
+        x: 0px;
+        y: 48 * Theme.u;
+        text: "This video has none.";
+        color: Theme.muted;
+        font-size: 30 * Theme.u;
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    in property <PlayerData> data;
+    property <length> board: root.width - 2 * Theme.margin;
+    height: (root.data.tracks ? 960 : 380) * Theme.u;
+    // Keeps the text readable on a bright picture.
+    background: @linear-gradient(0deg, Theme.background.with-alpha(95%) 0%,
+        Theme.background.with-alpha(86%) 65%, Theme.background.with-alpha(0%) 100%);
+
+    if root.data.tracks: TrackList {
+        x: Theme.margin;
+        y: root.height - 772 * Theme.u;
+        width: root.board / 2 - 24 * Theme.u;
+        height: 481 * Theme.u;
+        title: "SOUND";
+        tracks: root.data.audio;
+        focused-row: root.data.audio-row;
+        active: !root.data.in-subtitles;
+    }
+    if root.data.tracks: TrackList {
+        x: root.width / 2 + 24 * Theme.u;
+        y: root.height - 772 * Theme.u;
+        width: root.board / 2 - 24 * Theme.u;
+        height: 481 * Theme.u;
+        title: "SUBTITLES";
+        tracks: root.data.subtitles;
+        focused-row: root.data.subtitle-row;
+        active: root.data.in-subtitles;
+    }
+
+    HorizontalLayout {
+        x: Theme.margin;
+        y: root.height - 254 * Theme.u;
+        width: root.board;
+        height: 32 * Theme.u;
+        spacing: 28 * Theme.u;
+        alignment: start;
+        Label {
+            text: root.data.loading ? "LOADING" : root.data.paused ? "PAUSED" : "PLAYING";
+            vertical-alignment: center;
+        }
+        if root.data.warning != "": Text {
+            text: root.data.warning;
+            color: Theme.accent;
+            font-size: 24 * Theme.u;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    Text {
+        x: Theme.margin;
+        y: root.height - 218 * Theme.u;
+        width: root.board;
+        text: root.data.title;
+        color: Theme.text;
+        font-size: 44 * Theme.u;
+        font-weight: 600;
+        letter-spacing: -0.8 * Theme.u;
+        overflow: elide;
+    }
+
+    Rectangle {
+        x: Theme.margin;
+        y: root.height - 134 * Theme.u;
+        width: root.board;
+        height: 2 * Theme.u;
+        background: Theme.text.with-alpha(30%);
+    }
+    Rectangle {
+        x: Theme.margin;
+        y: root.height - 135 * Theme.u;
+        width: root.board * clamp(root.data.progress, 0, 1);
+        height: 4 * Theme.u;
+        background: Theme.ember;
+    }
+    Rectangle {
+        x: Theme.margin + (root.board - self.width) * clamp(root.data.progress, 0, 1);
+        y: root.height - 143 * Theme.u;
+        width: 4 * Theme.u;
+        height: 20 * Theme.u;
+        background: Theme.ember;
+    }
+
+    HorizontalLayout {
+        x: Theme.margin;
+        y: root.height - 104 * Theme.u;
+        width: root.board;
+        height: 34 * Theme.u;
+        spacing: 36 * Theme.u;
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.position;
+            color: Theme.text;
+            font-size: 30 * Theme.u;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if !root.data.tracks: Hint { key: "↑  ↓"; text: "Sound and subtitles"; }
+        if root.data.tracks: Hint { key: "OK"; text: "Choose"; }
+        if root.data.tracks: Hint { key: "Back"; text: "Close"; }
+        Text {
+            horizontal-stretch: 1;
+            text: root.data.duration;
+            color: Theme.muted;
+            font-size: 30 * Theme.u;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Subtitles inherits Text {
+    color: white;
+    stroke: black;
+    stroke-style: outside;
+    stroke-width: 6 * Theme.u;
+    font-size: 56 * Theme.u;
+    font-weight: 600;
+    wrap: word-wrap;
+    horizontal-alignment: center;
+}
+
+// Black everywhere but in front of the video, where the window must stay transparent. Something else
+// could be seen through the window otherwise.
+component Surround inherits Rectangle {
+    // Width by height of the video, 0 while unknown.
+    in property <float> aspect;
+    property <length> video-width: root.aspect > 0 ? min(root.width, root.height * root.aspect) : 0px;
+    property <length> video-height: root.aspect > 0 ? min(root.height, root.width / root.aspect) : 0px;
+    property <length> side: ceil((root.width - root.video-width) / 2px) * 1px;
+    property <length> edge: ceil((root.height - root.video-height) / 2px) * 1px;
+    if root.side > 0: Rectangle { x: 0px; width: root.side; background: black; }
+    if root.side > 0: Rectangle { x: root.width - self.width; width: root.side; background: black; }
+    if root.edge > 0: Rectangle { y: 0px; height: root.edge; background: black; }
+    if root.edge > 0: Rectangle { y: root.height - self.height; height: root.edge; background: black; }
+}
+
+// Everything over the video.
+export component Playing inherits Rectangle {
+    in property <float> aspect;
+    in property <PlayerData> data;
+    in property <string> subtitles-top;
+    in property <string> subtitles-bottom;
+    in property <[SubtitlePicture]> subtitle-pictures;
+
+    Surround {
+        width: 100%;
+        height: 100%;
+        aspect: root.aspect;
+    }
+    for item in root.subtitle-pictures: Image {
+        x: item.x * root.width;
+        y: item.y * root.height;
+        width: item.width * root.width;
+        height: item.height * root.height;
+        source: item.picture;
+    }
+    if root.data.bar || root.data.tracks: PlayerBar {
+        x: 0px;
+        y: root.height - self.height;
+        width: root.width;
+        data: root.data;
+    }
+    if root.subtitles-top != "": Subtitles {
+        x: 2 * Theme.margin;
+        y: 60 * Theme.u;
+        width: root.width - 4 * Theme.margin;
+        text: root.subtitles-top;
+    }
+    if root.subtitles-bottom != "" && !root.data.tracks: Subtitles {
+        x: 2 * Theme.margin;
+        width: root.width - 4 * Theme.margin;
+        y: parent.height - self.height - (root.data.bar ? 290 : 60) * Theme.u;
+        text: root.subtitles-bottom;
+    }
+}
+
+// Whether to resume a video, over the folder.
+export component Question inherits Rectangle {
+    in property <PlayerData> data;
+    property <float> shown: 0;
+    animate shown { duration: 180ms; easing: Theme.ease-out; }
+    init => { shown = 1; }
+    background: Theme.background.with-alpha(0.8 * shown);
+
+    Rectangle {
+        y: (parent.height - self.height) / 2 + (1 - root.shown) * 16 * Theme.u;
+        width: 960 * Theme.u;
+        height: 385 * Theme.u;
+        border-radius: 12 * Theme.u;
+        border-width: 1 * Theme.u;
+        border-color: Theme.line;
+        background: Theme.surface;
+        opacity: root.shown;
+
+        Label {
+            x: 56 * Theme.u;
+            y: 52 * Theme.u;
+            text: "CONTINUE WATCHING";
+        }
+        Text {
+            x: 56 * Theme.u;
+            y: 92 * Theme.u;
+            width: parent.width - 112 * Theme.u;
+            text: root.data.title;
+            color: Theme.text;
+            font-size: 40 * Theme.u;
+            font-weight: 600;
+            letter-spacing: -0.8 * Theme.u;
+            overflow: elide;
+        }
+        Choices {
+            x: 56 * Theme.u;
+            y: 184 * Theme.u;
+            width: parent.width - 112 * Theme.u;
+            height: 145 * Theme.u;
+            choices: [{ label: root.data.resume }, { label: "Start over" }];
+            focused-row: root.data.start-over ? 1 : 0;
+        }
+    }
+}
