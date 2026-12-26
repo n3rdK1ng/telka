@@ -1,9 +1,8 @@
 # hearth
 
-A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
-browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled
-from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
-[mpv](https://mpv.io).
+A TV launcher driven by a remote or keyboard: rows of tiles that start programs or browse
+folders of videos. It sends nothing over the network. Written in Rust with [Slint](https://slint.dev);
+videos play in [mpv](https://mpv.io), or on Android in hearth itself.
 
 ![Home screen](docs/tv-home.png)
 
@@ -115,15 +114,41 @@ there.
 | ![Home, a large tile focused](docs/tv-home.png) | ![Home, a small tile focused](docs/tv-more.png) |
 | ![All apps](docs/tv-apps.png) | ![Folder browser](docs/tv-folder.png) |
 
-These are from a desktop with a [pretend TV](demo/README.md).
+**Tested only on arm64 emulators at 1080p: a phone image with Android 10 and an Android TV image
+with Android 14. Never on a TV. The 32-bit ARM build has been linked but never run.** Emulators decode
+in software, so speed and the formats a TV supports are unknown.
 
-**An earlier version ran on one TV with Android 10 and a 32-bit system, input switching included, but
-without the phone remote. Otherwise it was tested on arm64 phone emulators.**
+### Videos
+
+![A video with the track menu](docs/android-player-tracks.png)
+
+| Key | While a video plays |
+| --- | --- |
+| OK, Play/Pause | Pause or continue |
+| Left, Right, Rewind, Fast-forward | Seek 10 seconds; hold to go faster and faster |
+| Up, Down | Show the bar, then choose sound and subtitles |
+| Back, Stop | Return to the folder |
+
+hearth remembers how far each file was played and offers to resume. The folder shows a progress
+bar, or a check mark once 95 % has been seen.
+
+Files are decoded by the device's own decoders through [Media3](https://developer.android.com/media/media3)
+(ExoPlayer), so what plays depends on the TV. hearth reads mkv, webm, mp4, m4v, mov and avi. Sound
+that the TV cannot decode (often DTS) is marked in the menu. A film starts with the sound in the
+TV's language, if it has one.
+
+Subtitles may be in the file, or next to it as `Film.srt` or `Film.cs.srt`, in UTF-8 or
+Windows-1250.
+
+To use an installed player such as VLC instead, put `player = "external"` at the top of the
+configuration. It gets a content URI for that one file, so it does not find subtitle files, and
+nothing is remembered.
 
 ### Build
 
 Needs the Android SDK with build-tools and platform 34, NDK 27.1.12297006, a JDK, Python 3, and
-ninja (the SDK's CMake package has one).
+ninja (the SDK's CMake package has one). `android/java.sh` downloads Media3 (Apache License 2.0)
+with pinned checksums.
 
 ```sh
 rustup target add armv7-linux-androideabi aarch64-linux-android
@@ -295,9 +320,9 @@ hearth` lists the inputs a TV reports whenever hearth comes to the front.
 
 ### Limits on Android
 
-- `command` tiles show a message, and `[player]` is ignored.
-- Videos open in an installed player such as VLC, which gets a content URI for that one file. It
-  therefore does not find subtitle files next to the video.
+- `command` tiles show a message, and a `[player]` table is ignored.
+- Styled (ASS) subtitles are shown as plain text.
+- A video stays paused after the TV wakes up or another app was in front.
 - Libraries need the storage permission; hearth asks when one is first opened. On Android 10 it
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.

@@ -8,7 +8,494 @@ import { RemoteCode, RemoteHint } from "remote.slint";
 
 export { Glyph, RowData, TileData, EntryData }
 
-export enum View { home, apps, folder }
+export struct RowData {
+    title: string,
+    tiles: [TileData],
+}
+
+export struct EntryData {
+    name: string,
+    folder: bool,
+    watched: bool,
+    // How much was played, from 0 to 1. 0 if there is nothing to resume.
+    progress: float,
+}
+
+export struct TrackData {
+    label: string,
+    selected: bool,
+}
+
+export struct SubtitlePicture {
+    picture: image,
+    // Fractions of the window.
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+}
+
+export struct PlayerData {
+    title: string,
+    warning: string,
+    loading: bool,
+    paused: bool,
+    position: string,
+    duration: string,
+    progress: float,
+    // What covers the video: the bar, the bar with the track lists, or the question
+    // whether to resume. Nothing if none is set.
+    bar: bool,
+    tracks: bool,
+    in-subtitles: bool,
+    audio: [TrackData],
+    audio-row: int,
+    subtitles: [TrackData],
+    subtitle-row: int,
+    resume: string,
+    start-over: bool,
+}
+
+component Tile inherits Rectangle {
+    in property <string> title;
+    in property <image> picture;
+    in property <bool> focused;
+    property <bool> has-banner: picture.width > picture.height;
+    // Resizing two rectangles is much cheaper than a blurred shadow or a scaled layer.
+    property <length> grow: focused ? 14 * Theme.u : 0px;
+    animate grow { duration: Theme.quick; easing: ease-out; }
+
+    Rectangle {
+        x: -2 * root.grow;
+        y: -2 * root.grow;
+        width: parent.width + 4 * root.grow;
+        height: parent.height + 4 * root.grow;
+        border-radius: 46 * Theme.u;
+        background: Theme.ember.with-alpha(28%);
+        visible: root.grow > 0px;
+    }
+
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: parent.width + 2 * root.grow;
+        height: parent.height + 2 * root.grow;
+        border-radius: 28 * Theme.u;
+        background: root.focused ? Theme.ember : Theme.surface;
+        animate background { duration: Theme.quick; }
+    }
+
+    if root.picture.width > 0: Image {
+        x: root.has-banner ? 0px : 36 * Theme.u;
+        y: root.has-banner ? 0px : 28 * Theme.u;
+        width: root.has-banner ? root.width : 96 * Theme.u;
+        height: root.has-banner ? root.height : 96 * Theme.u;
+        source: root.picture;
+    }
+
+    if !root.has-banner: Text {
+        x: 36 * Theme.u;
+        y: 28 * Theme.u;
+        width: parent.width - 72 * Theme.u;
+        height: parent.height - 56 * Theme.u;
+        text: root.title;
+        color: root.focused ? Theme.on-ember : Theme.text;
+        font-size: 46 * Theme.u;
+        font-weight: 600;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: bottom;
+    }
+}
+
+component Row inherits Rectangle {
+    in property <RowData> data;
+    in property <int> focused-column;
+    in property <bool> active;
+    property <length> tile-width: 420 * Theme.u;
+    property <length> pitch: tile-width + 48 * Theme.u;
+    property <length> content-width: data.tiles.length * pitch - 48 * Theme.u;
+    // Keeps the focused tile leftmost until the row's end is visible.
+    property <length> scroll: max(0px, min(focused-column * pitch,
+        content-width - (root.width - 2 * Theme.margin)));
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+
+    Text {
+        x: Theme.margin;
+        y: 0px;
+        text: root.data.title;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: 36 * Theme.u;
+        font-weight: 600;
+    }
+
+    for tile[column] in root.data.tiles: Tile {
+        x: Theme.margin + column * root.pitch - root.scroll;
+        y: 74 * Theme.u;
+        width: root.tile-width;
+        height: 240 * Theme.u;
+        title: tile.title;
+        picture: tile.picture;
+        focused: root.active && column == root.focused-column;
+    }
+}
+
+component Home inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <[int]> focused-columns;
+    in property <int> focused-row;
+    property <length> pitch: 400 * Theme.u;
+    // Whole rows only, so that no sliver of the row above stays visible.
+    property <int> last-top-row: ceil((rows.length * pitch - root.height) / pitch);
+    property <length> scroll: max(0, min(focused-row, last-top-row)) * pitch;
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+    clip: true;
+
+    for row[index] in root.rows: Row {
+        x: 0px;
+        y: index * root.pitch - root.scroll;
+        width: root.width;
+        height: root.pitch;
+        data: row;
+        focused-column: root.focused-columns[index];
+        active: index == root.focused-row;
+    }
+}
+
+component ProgressBar inherits Rectangle {
+    in property <float> progress;
+    in property <brush> track;
+    in property <brush> fill;
+    border-radius: self.height / 2;
+    background: track;
+    Rectangle {
+        x: 0px;
+        width: max(parent.height, parent.width * clamp(root.progress, 0, 1));
+        border-radius: self.height / 2;
+        background: root.fill;
+    }
+}
+
+component EntryRow inherits Rectangle {
+    in property <EntryData> entry;
+    in property <bool> focused;
+    property <color> ink: focused ? Theme.on-ember : entry.folder ? Theme.ember : Theme.muted;
+    border-radius: 20 * Theme.u;
+    background: focused ? Theme.ember : transparent;
+
+    // A folder or a screen, drawn from rectangles so that no icon font is needed.
+    if root.entry.folder: Rectangle {
+        x: 32 * Theme.u;
+        y: (parent.height - 34 * Theme.u) / 2;
+        width: 22 * Theme.u;
+        height: 12 * Theme.u;
+        border-radius: 4 * Theme.u;
+        background: root.ink;
+    }
+    Rectangle {
+        x: 32 * Theme.u;
+        y: (parent.height - 34 * Theme.u) / 2 + 6 * Theme.u;
+        width: 44 * Theme.u;
+        height: 28 * Theme.u;
+        border-radius: 5 * Theme.u;
+        border-width: 4 * Theme.u;
+        border-color: root.ink;
+        background: root.entry.folder ? root.ink : transparent;
+    }
+    Text {
+        x: 104 * Theme.u;
+        width: parent.width - (root.entry.progress > 0 ? 376 : root.entry.watched ? 216 : 136) * Theme.u;
+        height: parent.height;
+        text: root.entry.name;
+        color: root.focused ? Theme.on-ember : root.entry.watched ? Theme.muted : Theme.text;
+        font-size: 40 * Theme.u;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if root.entry.progress > 0: ProgressBar {
+        x: parent.width - self.width - 32 * Theme.u;
+        width: 180 * Theme.u;
+        height: 10 * Theme.u;
+        progress: root.entry.progress;
+        track: root.ink.with-alpha(30%);
+        fill: root.focused ? Theme.on-ember : Theme.ember;
+    }
+    if root.entry.watched && root.entry.progress == 0: Path {
+        x: parent.width - self.width - 32 * Theme.u;
+        width: 40 * Theme.u;
+        height: 28 * Theme.u;
+        stroke: root.ink;
+        stroke-width: 6 * Theme.u;
+        commands: "M 0 5 L 4 9 L 12 0";
+    }
+}
+
+component Browser inherits Rectangle {
+    in property <[EntryData]> entries;
+    in property <int> focused-entry;
+    in property <string> status;
+    property <length> pitch: 96 * Theme.u;
+    // Keeps the focused entry in the middle, except near both ends.
+    property <length> scroll: max(0px, min((focused-entry + 0.5) * pitch - root.height / 2,
+        entries.length * pitch - root.height));
+    // Entries further away than this are not instantiated.
+    property <int> reach: 14;
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+    clip: true;
+
+    for entry[index] in root.entries: Rectangle {
+        x: Theme.margin;
+        y: index * root.pitch - root.scroll;
+        width: root.width - 2 * Theme.margin;
+        height: root.pitch;
+        if abs(index - root.focused-entry) <= root.reach: EntryRow {
+            width: 100%;
+            height: 100%;
+            entry: entry;
+            focused: index == root.focused-entry;
+        }
+    }
+
+    Text {
+        x: Theme.margin;
+        width: root.width - 2 * Theme.margin;
+        height: root.height * 0.8;
+        text: root.status;
+        color: Theme.muted;
+        font-size: 44 * Theme.u;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <string> text;
+    in property <bool> focused;
+    in property <bool> selected;
+    height: 84 * Theme.u;
+    border-radius: 20 * Theme.u;
+    background: focused ? Theme.ember : transparent;
+    if root.selected: Rectangle {
+        x: 28 * Theme.u;
+        width: 16 * Theme.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.focused ? Theme.on-ember : Theme.ember;
+    }
+    Text {
+        x: 64 * Theme.u;
+        width: parent.width - 88 * Theme.u;
+        height: parent.height;
+        text: root.text;
+        color: root.focused ? Theme.on-ember : Theme.text;
+        font-size: 36 * Theme.u;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+component TrackList inherits Rectangle {
+    in property <string> title;
+    in property <[TrackData]> tracks;
+    in property <int> focused-row;
+    in property <bool> active;
+    property <length> pitch: 84 * Theme.u;
+    Text {
+        x: 64 * Theme.u;
+        y: 0px;
+        text: root.title;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: 32 * Theme.u;
+        font-weight: 600;
+    }
+    list := Rectangle {
+        y: 60 * Theme.u;
+        height: parent.height - self.y;
+        clip: true;
+        for track[index] in root.tracks: Choice {
+            y: index * root.pitch - max(0px, min((root.focused-row + 0.5) * root.pitch - list.height / 2,
+                root.tracks.length * root.pitch - list.height));
+            text: track.label;
+            selected: track.selected;
+            focused: root.active && index == root.focused-row;
+        }
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    in property <PlayerData> data;
+    height: (root.data.tracks ? 860 : 360) * Theme.u;
+    background: @linear-gradient(0deg, Theme.background.with-alpha(95%) 0%,
+        Theme.background.with-alpha(85%) 60%, Theme.background.with-alpha(0%) 100%);
+
+    if root.data.tracks: TrackList {
+        x: Theme.margin;
+        y: 150 * Theme.u;
+        width: root.width / 2 - 1.25 * Theme.margin;
+        height: 450 * Theme.u;
+        title: "Sound";
+        tracks: root.data.audio;
+        focused-row: root.data.audio-row;
+        active: !root.data.in-subtitles;
+    }
+    if root.data.tracks: TrackList {
+        x: root.width / 2 + 0.25 * Theme.margin;
+        y: 150 * Theme.u;
+        width: root.width / 2 - 1.25 * Theme.margin;
+        height: 450 * Theme.u;
+        title: "Subtitles";
+        tracks: root.data.subtitles;
+        focused-row: root.data.subtitle-row;
+        active: root.data.in-subtitles;
+    }
+
+    // Two bars or a triangle: what the player is doing now.
+    if root.data.paused: Rectangle {
+        x: Theme.margin;
+        y: root.height - 214 * Theme.u;
+        width: 34 * Theme.u;
+        height: 40 * Theme.u;
+        Rectangle { x: 0px; width: 12 * Theme.u; background: Theme.ember; }
+        Rectangle { x: 22 * Theme.u; width: 12 * Theme.u; background: Theme.ember; }
+    }
+    if !root.data.paused: Path {
+        x: Theme.margin;
+        y: root.height - 214 * Theme.u;
+        width: 34 * Theme.u;
+        height: 40 * Theme.u;
+        fill: Theme.ember;
+        commands: "M 0 0 L 10 6 L 0 12 Z";
+    }
+    Text {
+        x: Theme.margin + 62 * Theme.u;
+        y: root.height - 222 * Theme.u;
+        width: root.width - 2 * Theme.margin - 62 * Theme.u;
+        text: root.data.warning != "" ? root.data.title + "  ·  " + root.data.warning :
+            root.data.loading ? root.data.title + "  ·  Loading…" : root.data.title;
+        color: Theme.text;
+        font-size: 44 * Theme.u;
+        font-weight: 600;
+        overflow: elide;
+    }
+    ProgressBar {
+        x: Theme.margin;
+        y: root.height - 140 * Theme.u;
+        width: root.width - 2 * Theme.margin;
+        height: 12 * Theme.u;
+        progress: root.data.progress;
+        track: Theme.text.with-alpha(25%);
+        fill: Theme.ember;
+    }
+    Text {
+        x: Theme.margin;
+        y: root.height - 110 * Theme.u;
+        text: root.data.position;
+        color: Theme.text;
+        font-size: 34 * Theme.u;
+    }
+    Text {
+        x: root.width - Theme.margin - self.width;
+        y: root.height - 110 * Theme.u;
+        text: root.data.duration;
+        color: Theme.muted;
+        font-size: 34 * Theme.u;
+    }
+}
+
+component Subtitles inherits Text {
+    color: white;
+    stroke: black;
+    stroke-style: outside;
+    stroke-width: 6 * Theme.u;
+    font-size: 56 * Theme.u;
+    font-weight: 600;
+    wrap: word-wrap;
+    horizontal-alignment: center;
+}
+
+// Black everywhere but in front of the video, where the window must stay transparent. Something else
+// could be seen through the window otherwise.
+component Surround inherits Rectangle {
+    // Width by height of the video, 0 while unknown.
+    in property <float> aspect;
+    property <length> video-width: root.aspect > 0 ? min(root.width, root.height * root.aspect) : 0px;
+    property <length> video-height: root.aspect > 0 ? min(root.height, root.width / root.aspect) : 0px;
+    property <length> side: ceil((root.width - root.video-width) / 2px) * 1px;
+    property <length> edge: ceil((root.height - root.video-height) / 2px) * 1px;
+    if root.side > 0: Rectangle { x: 0px; width: root.side; background: black; }
+    if root.side > 0: Rectangle { x: root.width - self.width; width: root.side; background: black; }
+    if root.edge > 0: Rectangle { y: 0px; height: root.edge; background: black; }
+    if root.edge > 0: Rectangle { y: root.height - self.height; height: root.edge; background: black; }
+}
+
+// Everything over the video.
+component Playing inherits Rectangle {
+    in property <float> aspect;
+    in property <PlayerData> data;
+    in property <string> subtitles-top;
+    in property <string> subtitles-bottom;
+    in property <[SubtitlePicture]> subtitle-pictures;
+
+    Surround {
+        width: 100%;
+        height: 100%;
+        aspect: root.aspect;
+    }
+    for item in root.subtitle-pictures: Image {
+        x: item.x * root.width;
+        y: item.y * root.height;
+        width: item.width * root.width;
+        height: item.height * root.height;
+        source: item.picture;
+    }
+    if root.data.bar || root.data.tracks: PlayerBar {
+        x: 0px;
+        y: root.height - self.height;
+        width: root.width;
+        data: root.data;
+    }
+    if root.subtitles-top != "": Subtitles {
+        x: 2 * Theme.margin;
+        y: 60 * Theme.u;
+        width: root.width - 4 * Theme.margin;
+        text: root.subtitles-top;
+    }
+    if root.subtitles-bottom != "" && !root.data.tracks: Subtitles {
+        x: 2 * Theme.margin;
+        width: root.width - 4 * Theme.margin;
+        y: parent.height - self.height - (root.data.bar ? 260 : 60) * Theme.u;
+        text: root.subtitles-bottom;
+    }
+}
+
+component Question inherits Rectangle {
+    in property <PlayerData> data;
+    background: Theme.background.with-alpha(92%);
+    Text {
+        x: 2 * Theme.margin;
+        y: root.height / 2 - 260 * Theme.u;
+        width: root.width - 4 * Theme.margin;
+        text: root.data.title;
+        color: Theme.text;
+        font-size: 52 * Theme.u;
+        font-weight: 600;
+        overflow: elide;
+        horizontal-alignment: center;
+    }
+    Choice {
+        y: root.height / 2 - 100 * Theme.u;
+        width: 720 * Theme.u;
+        text: root.data.resume;
+        focused: !root.data.start-over;
+    }
+    Choice {
+        y: root.height / 2;
+        width: 720 * Theme.u;
+        text: "Start over";
+        focused: root.data.start-over;
+    }
+}
 
 export component AppWindow inherits Window {
     in property <View> view;
@@ -34,18 +521,21 @@ export component AppWindow inherits Window {
     in property <bool> busy;
     in property <string> running;
 
-    // The phone remote. Empty strings show nothing.
-    in property <string> remote-code;
-    in property <string> remote-address;
+    // A video is open behind the window.
+    in property <bool> playing;
+    in property <float> video-aspect;
+    in property <PlayerData> player;
+    in property <string> subtitles-top;
+    in property <string> subtitles-bottom;
+    in property <[SubtitlePicture]> subtitle-pictures;
 
     callback key(key: string, repeat: bool) -> bool;
 
     title: "hearth";
     preferred-width: 1280px;
     preferred-height: 720px;
-    background: Theme.background;
-    default-font-family: "Geist";
-    default-font-size: 36 * Theme.u;
+    background: root.playing ? transparent : Theme.background;
+    default-font-size: 40 * Theme.u;
     forward-focus: keys;
 
     property <length> unit: min(root.width / 1920, root.height / 1080);
@@ -58,99 +548,68 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Acknowledges OK: the highlight shrinks for a moment.
-    property <bool> pressed;
-    public function press() { pressed = true; }
-    Timer {
-        interval: 100ms;
-        running: root.pressed;
-        triggered => { root.pressed = false; }
+    if !root.playing: Text {
+        x: Theme.margin;
+        y: 60 * Theme.u;
+        width: root.width - 2 * Theme.margin - 260 * Theme.u;
+        text: root.browsing ? root.folder-title : "hearth";
+        color: root.browsing ? Theme.text : Theme.ember;
+        font-size: 56 * Theme.u;
+        font-weight: 700;
+        overflow: elide;
     }
 
-    // Changing the view swaps it at once and lets the new one settle. Reading the tick only
-    // while something moves keeps an idle screen from being redrawn.
-    property <bool> moving;
-    property <duration> moved-at;
-    property <float> settled: moving ? Theme.eased((animation-tick() - moved-at) / 200ms) : 1;
-    // Where the new view comes from.
-    property <length> from-x;
-    property <length> from-y;
-    Timer {
-        interval: 260ms;
-        running: root.moving;
-        triggered => { root.moving = false; }
+    if !root.playing: Text {
+        x: root.width - Theme.margin - self.width;
+        y: 60 * Theme.u;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 56 * Theme.u;
+        font-weight: 600;
     }
 
-    // Call before the switch when opening something, so that it comes out of the focused tile,
-    // and after it when going back, so that the view settles away from there.
-    public function move(opening: bool) {
-        aim(opening ? 0.03 : -0.03);
-        // Restarts the timer.
-        moving = false;
-        moved-at = animation-tick();
-        moving = true;
-    }
-    function aim(share: float) {
-        from-x = view == View.folder ? 0px :
-            ((view == View.home ? home.focus-x : grid.focus-x) - root.width / 2) * share;
-        from-y = ((view == View.home ? home.focus-y : view == View.apps ? grid.focus-y :
-            browser.focus-y) - root.height / 2) * share;
-    }
-
-    // The home screen's tiles appear one after another, once.
-    property <duration> started-at;
-    property <bool> starting: true;
-    property <bool> started;
-    Timer {
-        // The first frame can take long. Only then does the clock start.
-        interval: root.started ? 900ms : 1ms;
-        running: root.starting;
-        triggered => {
-            if (root.started) {
-                root.starting = false;
-            } else {
-                root.started-at = animation-tick();
-                root.started = true;
-            }
-        }
-    }
-
-    body := Rectangle {
-        x: (1 - root.settled) * root.from-x;
-        y: (1 - root.settled) * root.from-y;
+    if !root.playing && !root.browsing: Home {
+        x: 0px;
+        y: 190 * Theme.u;
         width: root.width;
         height: root.height;
         property <length> top: 136 * Theme.u;
         // Leaves the footer free.
         property <length> bottom: root.height - 122 * Theme.u;
 
-        home := Surface {
-            visible: root.view == View.home;
-            y: body.top;
-            height: body.bottom - self.y;
-            inset: 76 * Theme.u;
-            rows: root.rows;
-            focused-row: root.focused-row;
-            focused-column: root.focused-column;
-            pressed: root.pressed;
-            snap: root.moving;
-            age: !root.starting ? 10s : root.started ? animation-tick() - root.started-at : 0ms;
-        }
+    if !root.playing && root.browsing: Browser {
+        x: 0px;
+        y: 170 * Theme.u;
+        width: root.width;
+        height: root.height - self.y - 54 * Theme.u;
+        entries: root.entries;
+        focused-entry: root.focused-entry;
+        status: root.folder-status;
+    }
 
-        grid := Surface {
-            visible: root.view == View.apps;
-            y: body.top;
-            height: body.bottom - self.y;
-            inset: 24 * Theme.u;
-            rows: root.apps;
-            focused-column: root.focused-app;
-            pressed: root.pressed;
-            snap: root.moving;
-        }
-        if root.view == View.apps && root.apps.length > 0 && root.apps[0].tiles.length == 0: Text {
-            x: Theme.margin;
-            y: body.top + 24 * Theme.u;
-            text: "Every installed app is already on the home screen.";
+    if root.playing: Playing {
+        width: 100%;
+        height: 100%;
+        aspect: root.video-aspect;
+        data: root.player;
+        subtitles-top: root.subtitles-top;
+        subtitles-bottom: root.subtitles-bottom;
+        subtitle-pictures: root.subtitle-pictures;
+    }
+
+    if root.player.resume != "": Question {
+        width: 100%;
+        height: 100%;
+        data: root.player;
+    }
+
+    if root.busy || root.notice != "": Rectangle {
+        background: Theme.background.with-alpha(88%);
+        Text {
+            x: Theme.margin * 2;
+            width: parent.width - 4 * Theme.margin;
+            height: parent.height;
+            text: root.busy ? root.running : root.notice;
             color: Theme.text;
             font-size: 34 * Theme.u;
             font-weight: 500;

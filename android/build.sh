@@ -24,4 +24,5 @@ if [ ! -f hearth.keystore ]; then
         -keyalg RSA -keysize 2048 -validity 10000 -dname CN=hearth
 fi
 
+./java.sh "$PWD/../target/android/apk/classes"
 exec cargo apk2 build --lib --profile android ${1:+--target "$1"}

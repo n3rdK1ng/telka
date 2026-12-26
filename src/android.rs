@@ -18,10 +18,10 @@ use crate::catalog::{Catalog, Prefs};
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
-use crate::nav::{Job, Nav, Screen, Snapshot};
-use crate::remote::{self, lock, player};
-use crate::tv_input::{self, Input};
-use crate::ui::{self, Glyph, Shell, in_background, with_shell};
+use crate::nav::{Job, Nav, Snapshot};
+use crate::playback::Playback;
+use crate::subtitles::Subtitles;
+use crate::ui::{self, Shell, in_background, with_shell};
 
 /// Twice the size on screen would only cost memory.
 const ICON: u32 = 48;
@@ -38,9 +38,12 @@ bind_java_type! {
         fn icon(package: JString, size: jint) -> jbyte[],
         fn release_apks(),
         fn storage_allowed() -> jboolean,
-        fn inputs() -> JString,
-        fn open_input(id: JString, preferred_app: JString) -> JString,
-        fn open_settings() -> JString,
+        fn add_subtitles(tag: JString, text: JString),
+        fn open_video(session: jint, path: JString, title: JString, from: jlong),
+        fn set_playing(session: jint, playing: jboolean),
+        fn seek(session: jint, position: jlong),
+        fn select_track(session: jint, id: jint),
+        fn close_video(),
     },
 }
 
@@ -53,8 +56,12 @@ fn android_main(app: AndroidApp) {
 }
 
 fn run(app: AndroidApp) -> Result<(), String> {
-    let data_dir = app.internal_data_path().ok_or("no data directory")?;
-    let state_file = data_dir.join("state.toml");
+    let activity = Activity::new(&app).map_err(|e| e.to_string())?;
+    let state_file = app
+        .internal_data_path()
+        .ok_or("no data directory")?
+        .join("state.toml");
+    let history_file = state_file.with_file_name("history.toml");
     let config_file = app
         .external_data_path()
         .unwrap_or_default()
@@ -76,7 +83,10 @@ fn run(app: AndroidApp) -> Result<(), String> {
                 with_shell(|shell| shell.show_remote_hint(port));
             }
             // Another app is in front, and Android may kill the process soon.
-            PollEvent::Main(MainEvent::Pause) => with_shell(|shell| shell.save(&state_file)),
+            PollEvent::Main(MainEvent::Pause) => with_shell(|shell| {
+                shell.playback.save();
+                shell.save(&state_file);
+            }),
             PollEvent::Main(MainEvent::Stop) => with_shell(|shell| shell.stop_clock()),
             _ => {}
         }
@@ -102,7 +112,8 @@ fn run(app: AndroidApp) -> Result<(), String> {
     nav.set_apps(apps.grid());
     let mut shell = Shell::new(nav, activity)?;
     shell.apps = apps;
-    shell.show_rows();
+    shell.playback = Playback::new(history_file);
+    shell.external_player = config.player.external;
     let effect = shell.nav.restore(state.snapshot);
     shell.apply(effect);
     if let Some(error) = config_error.or(remote_error) {
@@ -114,7 +125,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
 /// `HearthActivity` calls this on Android's main thread.
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_hearth_HearthActivity_homePressed(_: EnvUnowned<'_>) {
-    let _ = slint::invoke_from_event_loop(|| ui::press(Action::Home));
+    let _ = slint::invoke_from_event_loop(|| ui::press(Action::Home, false));
 }
 
 /// Kept for the case that Android kills the process behind another app.
@@ -402,6 +413,46 @@ impl Activity {
         brand::remove_colour(&mut pixels);
         (pixels.len() == (ICON * ICON * 4) as usize)
             .then(|| SharedPixelBuffer::clone_from_slice(&pixels, ICON, ICON))
+    }
+
+    // The methods below return at once: Java carries them out on its main thread, which must
+    // never be waited for, because it waits for this thread when the activity stops.
+
+    pub fn open(
+        &self,
+        session: jint,
+        path: &Path,
+        title: &str,
+        from: u64,
+        subtitles: &[Subtitles],
+    ) -> Result<(), String> {
+        self.call(|env, activity| {
+            for Subtitles { tag, text } in subtitles {
+                let (tag, text) = (JString::new(env, tag)?, JString::new(env, text)?);
+                activity.add_subtitles(env, tag, text)?;
+            }
+            let path = JString::new(env, path.to_string_lossy())?;
+            let title = JString::new(env, title)?;
+            activity.open_video(env, session, path, title, from.cast_signed())
+        })
+    }
+
+    pub fn set_playing(&self, session: jint, playing: bool) -> Result<(), String> {
+        self.call(|env, activity| activity.set_playing(env, session, playing))
+    }
+
+    pub fn seek(&self, session: jint, position: u64) -> Result<(), String> {
+        self.call(|env, activity| activity.seek(env, session, position.cast_signed()))
+    }
+
+    /// `None` turns subtitles off.
+    pub fn select_track(&self, session: jint, id: Option<u32>) -> Result<(), String> {
+        let id = id.map_or(-1, u32::cast_signed);
+        self.call(|env, activity| activity.select_track(env, session, id))
+    }
+
+    pub fn close_video(&self) -> Result<(), String> {
+        self.call(|env, activity| activity.close_video(env))
     }
 
     pub fn require_storage(&self) -> Result<(), String> {

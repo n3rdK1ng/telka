@@ -18,9 +18,19 @@ mod remote;
 mod tv_input;
 mod ui;
 
+// Only Android has a player of its own. The rest builds these for their tests.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod history;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod player;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod subtitles;
+
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(target_os = "android")]
+mod playback;
 #[cfg(not(target_os = "android"))]
 pub use desktop::main;

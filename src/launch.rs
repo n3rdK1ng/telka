@@ -97,6 +97,7 @@ mod tests {
         let player = Player {
             command: "mpv".into(),
             args: vec!["--hwdec=auto".into()],
+            ..Player::default()
         };
         let job = Job::Play {
             title: "x".into(),
@@ -132,7 +133,7 @@ mod tests {
     fn a_missing_player_is_an_error_message() {
         let player = Player {
             command: "hearth-no-such-player".into(),
-            args: vec![],
+            ..Player::default()
         };
         let launcher = Launcher::new(player).unwrap();
         let job = Job::Play {

@@ -355,6 +355,8 @@ impl Nav {
                 self.row = 0;
                 self.columns.fill(0);
             }
+            // Media keys do nothing outside the player.
+            _ => {}
         }
         None
     }
@@ -443,6 +445,7 @@ impl Nav {
                 self.levels.clear();
                 self.listing_revision += 1;
             }
+            _ => {}
         }
         None
     }

@@ -19,7 +19,7 @@ build_targets = ["armv7-linux-androideabi", "aarch64-linux-android"]
 # Written by hand: cargo-apk2 cannot generate a content provider.
 manifest_override = "AndroidManifest.xml"
 resources = "res"
-java_sources = "java"
+# Java is compiled by java.sh, before cargo-apk2 runs.
 
 # Keep equal to AndroidManifest.xml.
 [package.metadata.android.sdk]

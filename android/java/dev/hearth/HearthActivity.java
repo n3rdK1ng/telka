@@ -8,14 +8,20 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.provider.Settings;
+import android.view.KeyEvent;
 import android.view.WindowManager;
+import androidx.media3.common.MediaItem;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +35,9 @@ public final class HearthActivity extends NativeActivity {
     /** Labels by APK path and language. Reading one maps the app's whole APK into memory. */
     private static final Map<String, String> LABELS = new ConcurrentHashMap<>();
 
+    private final VideoPlayer video = new VideoPlayer(this);
+    /** For the next video. Main thread only. */
+    private final List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
     private boolean stopped = true;
 
     /** The Home button was pressed while hearth was already on screen. */
@@ -39,6 +48,15 @@ public final class HearthActivity extends NativeActivity {
         super.onCreate(state);
         // There is nothing to type here, yet Android may show the on-screen keyboard.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+        // Videos are shown below the window. Android would switch to this format by itself when
+        // the first one starts, but only by replacing the window's surface.
+        getWindow().setFormat(PixelFormat.TRANSLUCENT);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        video.resume();
     }
 
     @Override
@@ -48,9 +66,29 @@ public final class HearthActivity extends NativeActivity {
     }
 
     @Override
+    protected void onPause() {
+        video.pause();
+        super.onPause();
+    }
+
+    @Override
     protected void onStop() {
+        // The app in front may need the decoders, of which a TV often has only one.
+        video.suspend();
         super.onStop();
         stopped = true;
+    }
+
+    @Override
+    protected void onDestroy() {
+        video.close();
+        super.onDestroy();
+    }
+
+    /** Gets the keys that Rust did not use. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return (video.isOpen() && video.onMediaKey(event)) || super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -171,7 +209,55 @@ public final class HearthActivity extends NativeActivity {
         }
     }
 
-    /** Unmaps the APKs that labels and icons were read from: tens of megabytes. */
+    private static byte[] render(Drawable drawable, int width, int height, int radius) {
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        if (radius > 0) {
+            Path corners = new Path();
+            corners.addRoundRect(0, 0, width, height, radius, radius, Path.Direction.CW);
+            canvas.clipPath(corners);
+        }
+        drawable.setBounds(0, 0, width, height);
+        drawable.draw(canvas);
+        ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
+        bitmap.copyPixelsToBuffer(pixels);
+        bitmap.recycle();
+        return pixels.array();
+    }
+
+    /** Adds a subtitle file, in SubRip format, to the video that {@link #openVideo} opens next. */
+    void addSubtitles(String tag, String text) {
+        MediaItem.SubtitleConfiguration file = VideoPlayer.subtitles(tag, text);
+        runOnUiThread(() -> subtitles.add(file));
+    }
+
+    void openVideo(int session, String path, String title, long from) {
+        runOnUiThread(() -> {
+            // Whoever started a video wants to see it, unless something came in front since.
+            if (!stopped) {
+                video.open(session, path, title, from, new ArrayList<>(subtitles));
+            }
+            subtitles.clear();
+        });
+    }
+
+    void setPlaying(int session, boolean playing) {
+        runOnUiThread(() -> video.setPlaying(session, playing));
+    }
+
+    void seek(int session, long position) {
+        runOnUiThread(() -> video.seek(session, position));
+    }
+
+    void selectTrack(int session, int id) {
+        runOnUiThread(() -> video.select(session, id));
+    }
+
+    void closeVideo() {
+        runOnUiThread(video::close);
+    }
+
+    /** Unmaps the APKs that labels and pictures were read from: tens of megabytes. */
     void releaseApks() {
         Runtime.getRuntime().gc();
     }

@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Used without a config file. On a desktop the example shipped in the repo doubles as this.
 const DEFAULT_CONFIG: &str = if cfg!(target_os = "android") {
@@ -19,12 +19,7 @@ const ANDROID_CONFIG: &str = include_str!("../android/config.default.toml");
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// Android: leave out tiles for apps and inputs that the TV does not have, instead of
-    /// showing them as missing.
-    #[serde(default)]
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub hide_missing: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "player")]
     pub player: Player,
     #[serde(rename = "section", default)]
     pub sections: Vec<Section>,
@@ -67,6 +62,10 @@ impl Default for Remote {
 pub struct Player {
     pub command: String,
     pub args: Vec<String>,
+    /// Android: open videos in another app. Elsewhere the player is always a program.
+    #[serde(skip)]
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub external: bool,
 }
 
 impl Default for Player {
@@ -74,8 +73,41 @@ impl Default for Player {
         Self {
             command: "mpv".into(),
             args: Vec::new(),
+            external: false,
         }
     }
+}
+
+/// Reads `player = "external"`, `player = "builtin"` or a `[player]` table.
+fn player<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Player, D::Error> {
+    struct Visitor;
+
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = Player;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("\"builtin\", \"external\" or a [player] table")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Player, E> {
+            let external = match value {
+                "external" => true,
+                "builtin" if cfg!(target_os = "android") => false,
+                "builtin" => return Err(E::custom("the built-in player only works on Android")),
+                _ => return Err(E::invalid_value(serde::de::Unexpected::Str(value), &self)),
+            };
+            Ok(Player {
+                external,
+                ..Player::default()
+            })
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Player, A::Error> {
+            Player::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(Visitor)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -337,6 +369,21 @@ mod tests {
         assert_eq!(config.sections[0].tiles, [web]);
         let config = Config::parse(text, None).unwrap();
         assert_eq!(config.player.command, "~/bin/mpv");
+    }
+
+    #[test]
+    fn the_player_is_a_word_or_a_table() {
+        let tile =
+            "[[section]]\nname='A'\n[[section.tile]]\nkind='library'\ntitle='T'\npath='/t'\n";
+        let with = |player: &str| parse(&format!("{player}\n{tile}")).map(|c| c.player);
+        assert!(with("player = 'external'").unwrap().external);
+        assert!(!with("[player]\ncommand = 'vlc'").unwrap().external);
+        assert!(with("player = 'mpv'").unwrap_err().contains("external"));
+        assert!(
+            with("[player]\ncomand = 'vlc'")
+                .unwrap_err()
+                .contains("comand")
+        );
     }
 
     #[test]

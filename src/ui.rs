@@ -19,6 +19,8 @@ use crate::library;
 use crate::nav::{Effect, GRID_COLUMNS, Job, Level, Listing, Nav, Screen, section_columns};
 #[cfg(not(target_os = "android"))]
 use crate::{config::Config, handoff::Handoff, launch::Launcher};
+#[cfg(target_os = "android")]
+use crate::{history::Mark, playback::Playback};
 
 slint::include_modules!();
 
@@ -33,7 +35,7 @@ thread_local! {
 pub struct Shell {
     window: AppWindow,
     pub nav: Nav,
-    runner: Runner,
+    pub runner: Runner,
     /// A program has the screen; keys are ignored until it exits.
     busy: bool,
     shown_listing: Option<u32>,
@@ -42,8 +44,11 @@ pub struct Shell {
     clock: Timer,
     #[cfg(target_os = "android")]
     pub apps: Apps,
-    #[cfg(all(debug_assertions, not(target_os = "android")))]
-    pub demo: crate::demo::Demo,
+    #[cfg(target_os = "android")]
+    pub playback: Playback,
+    /// Open videos in another app.
+    #[cfg(target_os = "android")]
+    pub external_player: bool,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -114,7 +119,7 @@ pub fn show(mut shell: Shell) -> Result<(), String> {
         let Some(action) = crate::input::action_for(&key, repeat) else {
             return false;
         };
-        press(action);
+        press(action, repeat);
         true
     });
     let result = window.run().map_err(|e| e.to_string());
@@ -122,15 +127,19 @@ pub fn show(mut shell: Shell) -> Result<(), String> {
     result
 }
 
-pub fn press(action: Action) {
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))]
+pub fn press(action: Action, repeat: bool) {
     with_shell(|shell| {
-        if !shell.busy {
-            if action == Action::Select {
-                shell.window.invoke_press();
-            }
-            let effect = shell.nav.handle(action);
-            shell.apply(effect);
+        if shell.busy {
+            return;
         }
+        // A notice covers the video too, and takes the next key.
+        #[cfg(target_os = "android")]
+        if shell.nav.notice().is_none() && shell.player_key(action, repeat) {
+            return;
+        }
+        let effect = shell.nav.handle(action);
+        shell.apply(effect);
     });
 }
 
@@ -168,8 +177,10 @@ impl Shell {
             clock: Timer::default(),
             #[cfg(target_os = "android")]
             apps: Apps::default(),
-            #[cfg(all(debug_assertions, not(target_os = "android")))]
-            demo: Default::default(),
+            #[cfg(target_os = "android")]
+            playback: Playback::default(),
+            #[cfg(target_os = "android")]
+            external_player: false,
         };
         shell.show_rows();
         Ok(shell)
@@ -310,14 +321,30 @@ impl Shell {
         }
     }
 
-    /// The other app covers hearth and Android brings it back, so there is nothing to wait for.
+    /// Another app covers hearth and Android brings it back, so there is nothing to wait for.
     #[cfg(target_os = "android")]
     fn launch(&mut self, job: Job) {
+        if let Job::Play { title, path } = &job
+            && !self.external_player
+        {
+            return self.play(title, path.clone());
+        }
         let activity = self.runner.clone();
         in_background(
             move || activity.run(&job),
             |shell, result| shell.finished(result),
         );
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn window(&self) -> &AppWindow {
+        &self.window
+    }
+
+    /// Copies the open folder into the window again with the next update.
+    #[cfg(target_os = "android")]
+    pub fn refresh_listing(&mut self) {
+        self.shown_listing = None;
     }
 
     #[cfg(not(target_os = "android"))]
@@ -355,6 +382,8 @@ impl Shell {
     }
 
     fn render(&mut self) {
+        #[cfg(target_os = "android")]
+        self.render_player();
         let window = &self.window;
         window.set_busy(self.busy);
         window.set_notice(self.nav.notice().unwrap_or_default().into());
@@ -410,9 +439,17 @@ impl Shell {
         });
         let entries: Vec<EntryData> = entries
             .iter()
-            .map(|entry| EntryData {
-                name: entry.name.as_str().into(),
-                folder: entry.is_dir,
+            .map(|entry| {
+                #[cfg(target_os = "android")]
+                let Mark { watched, progress } = self.playback.mark(&entry.path);
+                #[cfg(not(target_os = "android"))]
+                let (watched, progress) = (false, 0.0);
+                EntryData {
+                    name: entry.name.as_str().into(),
+                    folder: entry.is_dir,
+                    watched,
+                    progress,
+                }
             })
             .collect();
         window.set_entries(ModelRc::new(VecModel::from(entries)));
@@ -427,7 +464,7 @@ fn show_time(window: &AppWindow) {
 }
 
 /// Slint integers are 32-bit.
-fn index(value: usize) -> i32 {
+pub fn index(value: usize) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
 }
 
@@ -543,14 +580,14 @@ mod tests {
     #[test]
     fn keys_are_ignored_while_a_program_has_the_screen() {
         show_headless(&["A", "B", "C"]);
-        press(Action::Right);
+        press(Action::Right, false);
         assert_eq!(column(), 1);
         with_shell(|shell| shell.busy = true);
-        press(Action::Right);
-        press(Action::Home);
+        press(Action::Right, false);
+        press(Action::Home, false);
         assert_eq!(column(), 1);
         with_shell(|shell| shell.finished(Ok(())));
-        press(Action::Right);
+        press(Action::Right, false);
         assert_eq!(column(), 2);
     }
 }
