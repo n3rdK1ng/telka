@@ -354,6 +354,10 @@ token, or read what is typed on it, passwords included. The INTERNET permission 
 server and for the TV's own remote service only. Clearing telka's data forgets all phones, and the
 pairing with that service.
 
+**Pictures.** Next to what is playing, the page shows the picture that its app gives Android. If that
+is only an address on the web, or the id of a YouTube video, the phone loads the picture from there; the
+TV downloads nothing. Otherwise the app's icon is shown. `adb logcat -s telka` lists what each app offers.
+
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
 is `{"error": "message for the user"}` with a 4xx or 5xx status.
 
@@ -378,7 +382,7 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `GET /api/inputs`, `POST /api/inputs/switch` | HDMI and CEC inputs; `{"id"}` |
 | `POST /api/open` | `{"url"}`, a YouTube or Twitch link |
 | `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, rewind, forward, seek with `position` in ms |
-| `GET /api/media/art` | Cover of what is playing, if its app supplies one |
+| `GET /api/media/art` | Cover of what is playing, if its app supplies one. `media.art` in the state lists all addresses to try, best first |
 | `POST /api/volume` | `{"action"}`: up, down, mute |
 | `GET /api/player` | The video open in telka: title, position, duration and tracks, or `null` |
 | `POST /api/player` | `{"action"}`: play, pause, toggle, stop, seek with `position` in ms, track with `id` |

@@ -12,9 +12,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.media.AudioManager;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -35,11 +37,16 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -69,6 +76,8 @@ final class Remote {
     private final TvInputManager tv;
     private final ComponentName listener;
     private final Runnable collect = () -> Runtime.getRuntime().gc();
+
+    private final Set<String> offers = ConcurrentHashMap.newKeySet();
 
     private volatile boolean foreground = true;
     /** Whether any activity of this app can be seen. */
@@ -363,7 +372,72 @@ final class Remote {
                 return art;
             }
         }
+        return metadata.getDescription().getIconBitmap();
+    }
+
+    /** Where the app says that pictures are. It may say anything, so src/remote/cover.rs checks them. */
+    private static Set<String> artUris(MediaMetadata metadata) {
+        Set<String> uris = new LinkedHashSet<>();
+        if (metadata == null) {
+            return uris;
+        }
+        for (String key : new String[] {
+            MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI,
+        }) {
+            String uri = text(metadata, key);
+            if (!uri.isEmpty()) {
+                uris.add(uri);
+            }
+        }
+        Uri icon = metadata.getDescription().getIconUri();
+        if (icon != null) {
+            uris.add(icon.toString());
+        }
+        return uris;
+    }
+
+    /** Opens the first picture that another app shares with a content:// address. */
+    private Bitmap sharedArt(MediaMetadata metadata) {
+        for (String address : artUris(metadata)) {
+            Uri uri = Uri.parse(address);
+            if (!"content".equalsIgnoreCase(uri.getScheme())) {
+                continue;
+            }
+            try {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                    BitmapFactory.decodeStream(in, null, options);
+                }
+                options.inJustDecodeBounds = false;
+                // The TV has little memory, and the page shows it small.
+                options.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, Math.max(options.outWidth, options.outHeight) / 320)));
+                try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+                    Bitmap art = BitmapFactory.decodeStream(in, null, options);
+                    if (art != null) {
+                        return art;
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "no picture at a content address: " + e);
+            }
+        }
         return null;
+    }
+
+    /** Logs once per app and set of keys what a session offers. Only names, not what is played. */
+    private void logOffer(String name, MediaMetadata metadata) {
+        if (metadata == null) {
+            return;
+        }
+        MediaDescription description = metadata.getDescription();
+        String offer = "media session of " + name + ": " + new TreeSet<>(metadata.keySet())
+                + ", description has id " + (description.getMediaId() != null)
+                + ", icon " + (description.getIconBitmap() != null)
+                + ", icon address " + (description.getIconUri() != null);
+        if (offers.add(offer)) {
+            Log.i(TAG, offer);
+        }
     }
 
     private static String text(MediaMetadata metadata, String... keys) {
@@ -388,6 +462,7 @@ final class Remote {
         String title = text(metadata, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_TITLE);
         String artist = text(metadata, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST,
                 MediaMetadata.METADATA_KEY_AUTHOR, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
+        logOffer(session.getPackageName(), metadata);
         long duration = metadata == null ? 0 : metadata.getLong(MediaMetadata.METADATA_KEY_DURATION);
         long actions = state == null ? 0 : state.getActions();
         JSONObject media = new JSONObject()
@@ -395,6 +470,8 @@ final class Remote {
                 .put("app", label(session.getPackageName()))
                 .put("title", title)
                 .put("artist", artist)
+                .put("artUris", new JSONArray(artUris(metadata)))
+                .put("mediaId", text(metadata, MediaMetadata.METADATA_KEY_MEDIA_ID))
                 .put("duration", Math.max(0, duration))
                 .put("playing", state != null && isPlaying(state))
                 .put("position", state == null ? 0 : Math.max(0, state.getPosition()))
@@ -422,7 +499,11 @@ final class Remote {
     /** The cover of what is playing as JPEG, or nothing. */
     byte[] art() {
         MediaController session = session();
-        Bitmap art = session == null ? null : art(session.getMetadata());
+        MediaMetadata metadata = session == null ? null : session.getMetadata();
+        Bitmap art = art(metadata);
+        if (art == null) {
+            art = sharedArt(metadata);
+        }
         if (art == null) {
             return new byte[0];
         }

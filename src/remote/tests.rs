@@ -348,6 +348,7 @@ fn other_apps_are_controlled_through_the_system() {
     lock(&tv.state)["foreground"] = json!(false);
     lock(&tv.state)["media"] = Value::Null;
 
+    assert_eq!(state()["media"], Value::Null);
     assert_eq!(state()["system"]["status"], "unpaired");
     let up = r#"{"key":"up"}"#;
     let refused = post("/api/key", up);

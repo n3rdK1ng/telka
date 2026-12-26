@@ -627,8 +627,41 @@ $('seek').addEventListener('change', () => {
 });
 setInterval(() => document.hidden || renderPosition(), 500);
 
-let shownArt;
-$('art').addEventListener('load', () => $('art').classList.add('shown'));
+let shownArt = '';
+
+/** Shows the first of these pictures that loads, then the icon of the app, then only the glyph. */
+async function renderArt(media) {
+  const pictures = [...media?.art ?? []];
+  if (media?.package) pictures.push(`/api/apps/icon?package=${encodeURIComponent(media.package)}`);
+  const key = pictures.join(' ');
+  if (key === shownArt) return;
+  shownArt = key;
+  const covers = media?.art?.length ?? 0;
+  for (const [index, url] of pictures.entries()) {
+    const image = make('img', { alt: '', referrerPolicy: 'no-referrer', src: url });
+    // The phone may have no way to the internet.
+    const loaded = await Promise.race([image.decode().then(() => true, () => false), new Promise((give) => setTimeout(give, 5000, false))]);
+    // Something else plays by now.
+    if (key !== shownArt) return;
+    if (!loaded) continue;
+    if (index >= covers) image.className = 'app-icon';
+    else if (/^https?:\/\/[^/]*\.ytimg\.com\//.test(url) && image.naturalWidth < image.naturalHeight * 1.5) image.className = 'barred';
+    showArt(make('span', {}, image));
+    return;
+  }
+  showArt();
+}
+
+function showArt(next) {
+  const old = [...$('art').querySelectorAll('span')];
+  const fade = { duration: 200, easing: 'ease' };
+  if (next) {
+    $('art').append(next);
+    next.animate([{ opacity: 0 }, { opacity: 1 }], fade).onfinish = () => old.forEach((other) => other.remove());
+  } else {
+    for (const other of old) other.animate([{ opacity: 1 }, { opacity: 0 }], fade).onfinish = () => other.remove();
+  }
+}
 
 function renderPlaying() {
   const media = playing();
@@ -652,12 +685,10 @@ function renderPlaying() {
     );
   }
 
-  const art = media?.art;
-  if (art !== shownArt) {
-    shownArt = art;
-    $('art').classList.remove('shown');
-    if (art) $('art').src = `/api/media/art?v=${art}`;
-  }
+  // telka's own player has no picture, but telka has a sign.
+  $('art').querySelector('svg').classList.toggle('filled', Boolean(media?.own));
+  $('art').querySelector('use').setAttribute('href', media?.own ? '#i-telka' : '#i-tv');
+  renderArt(media);
 
   $('no-access').hidden = state.mediaAccess;
   $('no-access-text').textContent = state.lowRam
@@ -765,7 +796,7 @@ function row(app, index, count) {
     item.down = action('chevron', 'Move down', 'down');
     item.pin = action('pin', 'Pin');
     item.hide = action('eye', 'Hide');
-    item.home = make('small', {}, 'On the home screen');
+    item.home = make('small', {}, 'Home screen');
     item.append(item.up, item.down, item.pin, item.hide, item.home);
     rows.set(app.package, item);
   }
