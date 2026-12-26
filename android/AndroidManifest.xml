@@ -57,7 +57,7 @@
     <application
         android:allowBackup="false"
         android:banner="@drawable/banner"
-        android:icon="@drawable/banner"
+        android:icon="@mipmap/icon"
         android:label="telka"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Telka">
