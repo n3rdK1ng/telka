@@ -1,9 +1,9 @@
-# hearth
+# telka
 
 A TV launcher driven by a remote or keyboard: tiles that start programs, switch the TV's input or
 browse folders of videos. It connects to nothing on the network; on Android TV it can be controlled
 from a phone on the same network. Written in Rust with [Slint](https://slint.dev); videos play in
-[mpv](https://mpv.io), or on Android in hearth itself.
+[mpv](https://mpv.io), or on Android in telka itself.
 
 ![Home screen](docs/tv-home.png)
 
@@ -38,13 +38,13 @@ cargo build --release --no-default-features --features linuxkms
 **The Linux builds have been type-checked but not linked or run, and KMS has not been tried on
 hardware.**
 
-Under KMS only one program can own the screen. hearth therefore closes its UI while a program or
-video runs, then starts it again at the same place. `HEARTH_HANDOFF=1` does the same in a window,
+Under KMS only one program can own the screen. telka therefore closes its UI while a program or
+video runs, then starts it again at the same place. `TELKA_HANDOFF=1` does the same in a window,
 for testing.
 
 ## Configuration
 
-`$XDG_CONFIG_HOME/hearth/config.toml`, by default `~/.config/hearth/config.toml`. Without one,
+`$XDG_CONFIG_HOME/telka/config.toml`, by default `~/.config/telka/config.toml`. Without one,
 [`config.example.toml`](config.example.toml) applies.
 
 ```toml
@@ -81,10 +81,10 @@ Not yet tested on hardware. On a minimal Debian or similar, without a desktop:
 
 1. `apt install mpv fonts-dejavu-core libinput10 libxkbcommon0 xkb-data libfontconfig1 libgbm1 libegl1 libgles2 libgl1-mesa-dri`,
    plus `cage chromium` for web tiles.
-2. `useradd -m tv`, then put the config in `/home/tv/.config/hearth/config.toml`.
-3. Copy the binary to `/usr/local/bin/hearth` and [`deploy/hearth.service`](deploy/hearth.service)
+2. `useradd -m tv`, then put the config in `/home/tv/.config/telka/config.toml`.
+3. Copy the binary to `/usr/local/bin/telka` and [`deploy/telka.service`](deploy/telka.service)
    to `/etc/systemd/system/`.
-4. `systemctl disable getty@tty1 && systemctl enable --now hearth`.
+4. `systemctl disable getty@tty1 && systemctl enable --now telka`.
 
 `SLINT_DRM_OUTPUT` and `SLINT_DRM_MODE` choose the connector and mode; set either to `list` to
 print the options.
@@ -98,12 +98,12 @@ ir-keytable                                          # find the CEC device, e.g.
 ir-keytable -s rc0 -c -w deploy/cec-keymap.toml
 ```
 
-The key map is required: the kernel's default sends codes for OK and Exit that hearth cannot see.
+The key map is required: the kernel's default sends codes for OK and Exit that telka cannot see.
 Both commands must be repeated after a reboot.
 
 ## Android TV
 
-hearth can replace the home screen of an Android TV. The first section shows five large tiles per
+telka can replace the home screen of an Android TV. The first section shows five large tiles per
 line, the others four small ones. Well-known apps have a glyph; any other gets its first letter,
 or its icon in gray in the grid behind "All apps". That grid holds the installed apps that are not
 on the home screen, without entries such as setup wizards and disclaimers that TV makers list as
@@ -136,13 +136,13 @@ Emulators decode in software, so speed and the formats a TV supports are unknown
 
 The [phone remote](#phone-remote) does the same, and shows the position and the tracks.
 
-hearth remembers how far each file was played and offers to resume. The folder shows a progress
+telka remembers how far each file was played and offers to resume. The folder shows a progress
 bar, or a check mark once 95 % has been seen.
 
 ![Resume](docs/android-player-resume.png)
 
 Files are decoded by the device's own decoders through [Media3](https://developer.android.com/media/media3)
-(ExoPlayer), so what plays depends on the TV. hearth reads mkv, webm, mp4, m4v, mov and avi. Sound
+(ExoPlayer), so what plays depends on the TV. telka reads mkv, webm, mp4, m4v, mov and avi. Sound
 that the TV cannot decode (often DTS) is marked in the menu. A film starts with the sound in the
 TV's language, if it has one.
 
@@ -165,8 +165,8 @@ cargo install cargo-apk2
 android/build.sh armv7-linux-androideabi     # leave out the target for one APK with both ABIs
 ```
 
-The result is `target/android/apk/hearth.apk`. The first build compiles Skia, which takes a few
-minutes. It also creates `android/hearth.keystore`; keep that file, because Android accepts an
+The result is `target/android/apk/telka.apk`. The first build compiles Skia, which takes a few
+minutes. It also creates `android/telka.keystore`; keep that file, because Android accepts an
 update only if it is signed with the same key.
 
 `adb shell getprop ro.product.cpu.abilist` prints what a TV needs. Many have a 64-bit chip but a
@@ -177,12 +177,12 @@ update only if it is signed with the same key.
 `TV` is the device's address, e.g. `192.168.0.50:5555`.
 
 ```sh
-adb -s $TV install -r target/android/apk/hearth.apk
-adb -s $TV shell am start -n dev.hearth/.HearthActivity
+adb -s $TV install -r target/android/apk/telka.apk
+adb -s $TV shell am start -n dev.telka/.TelkaActivity
 ```
 
 Then check that its Settings tile works, and disable the stock launcher so that the Home button
-opens hearth:
+opens telka:
 
 ```sh
 adb -s $TV shell pm disable-user --user 0 com.google.android.tvlauncher        # Android TV
@@ -201,12 +201,12 @@ To recover, enable it again. adb works without any launcher, so leave USB or net
 ```sh
 adb -s $TV shell pm enable com.google.android.tvlauncher
 adb -s $TV shell pm enable com.google.android.apps.tv.launcherx
-adb -s $TV uninstall dev.hearth
+adb -s $TV uninstall dev.telka
 ```
 
 ### Configure
 
-Optional. Without a config, hearth shows whichever well-known apps the TV has
+Optional. Without a config, telka shows whichever well-known apps the TV has
 ([`android/config.default.toml`](android/config.default.toml)). [`config.tv.toml`](config.tv.toml)
 is a complete example for one TV. The format is the same as above, plus these tiles:
 
@@ -244,7 +244,7 @@ path = "~/Movies"        # ~ is /storage/emulated/0; a USB drive is /storage/XXX
   `title`, else HDMI port number `port`. `adb shell dumpsys tv_input` lists the IDs.
 - An app or input that the TV does not have is dimmed. `hide_missing = true` at the top of the file
   leaves it out instead.
-- If a config has no `settings` or `apps` tile, hearth adds it in a last row, so that both can
+- If a config has no `settings` or `apps` tile, telka adds it in a last row, so that both can
   always be reached.
 
 These go above the first `[[section]]`:
@@ -263,18 +263,18 @@ input_app = "com.smartdevice.livetv"   # shows inputs, for tiles too; else the T
 An app with a tile is on the home screen even if it is in `hidden`, and is not repeated in "All
 apps". What the phone remote hides, shows or pins wins over `hidden`.
 
-Start hearth once, so that its folder exists, then:
+Start telka once, so that its folder exists, then:
 
 ```sh
-adb -s $TV push config.toml /sdcard/Android/data/dev.hearth/files/config.toml
-adb -s $TV shell am force-stop dev.hearth
+adb -s $TV push config.toml /sdcard/Android/data/dev.telka/files/config.toml
+adb -s $TV shell am force-stop dev.telka
 ```
 
 ### Phone remote
 
 ![Remote](docs/remote.png) ![Apps](docs/remote-apps.png)
 
-hearth serves a web page to phones on the same network: a D-pad for hearth itself, app and HDMI
+telka serves a web page to phones on the same network: a D-pad for telka itself, app and HDMI
 input switching, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
 hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`. Open it
@@ -285,10 +285,10 @@ and type the code that appears on the TV. "Add to Home Screen" makes it look lik
 Two permissions can only be granted over adb, once:
 
 ```sh
-# Open apps, links and inputs, or return to hearth, while another app is on screen (Android 10+)
-adb -s $TV shell appops set dev.hearth SYSTEM_ALERT_WINDOW allow
+# Open apps, links and inputs, or return to telka, while another app is on screen (Android 10+)
+adb -s $TV shell appops set dev.telka SYSTEM_ALERT_WINDOW allow
 # See and seek what is playing. Without it only play, pause, stop and skip work.
-adb -s $TV shell cmd notification allow_listener dev.hearth/.MediaListener
+adb -s $TV shell cmd notification allow_listener dev.telka/.MediaListener
 ```
 
 Android 10 and older refuse the second one on devices that call themselves low on memory
@@ -298,7 +298,7 @@ Android 10 and older refuse the second one on devices that call themselves low o
 pairing page. A code is valid for two minutes; five wrong ones block pairing for a minute. Pages
 from other origins are refused. The connection is plain HTTP, so anyone able to read the traffic
 in your network could copy a phone's token. The INTERNET permission is used for this server only.
-Clearing hearth's data forgets all phones.
+Clearing telka's data forgets all phones.
 
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
 is `{"error": "message for the user"}` with a 4xx or 5xx status.
@@ -308,10 +308,10 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/pair/start` | Shows a code on the TV |
 | `POST /api/pair` | `{"code": "123456"}`, answers `{"token"}` |
 | `POST /api/unpair` | Forgets this phone |
-| `GET /api/state` | What is playing, volume, permissions, whether hearth is on screen |
+| `GET /api/state` | What is playing, volume, permissions, whether telka is on screen |
 | `GET /api/events` | The same as server-sent events, whenever it changes |
 | `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home; `"repeat": true` while it is held |
-| `POST /api/front` | Brings hearth to the front |
+| `POST /api/front` | Brings telka to the front |
 | `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, with `hidden`, `pinned` and `home`; a PNG |
 | `POST /api/apps/launch` | `{"package"}` |
 | `POST /api/apps/hide` | `{"package", "hidden"}`; 409 for an app on the home screen |
@@ -321,21 +321,21 @@ is `{"error": "message for the user"}` with a 4xx or 5xx status.
 | `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, seek with `position` in ms |
 | `GET /api/media/art` | Cover of what is playing, if its app supplies one |
 | `POST /api/volume` | `{"action"}`: up, down, mute |
-| `GET /api/player` | The video open in hearth: title, position, duration and tracks, or `null` |
+| `GET /api/player` | The video open in telka: title, position, duration and tracks, or `null` |
 | `POST /api/player` | `{"action"}`: play, pause, toggle, stop, seek with `position` in ms, track with `id` |
 
 To work on the page without a TV: `cargo test demo -- --ignored --nocapture`.
 
 **Tested on an Android 10 phone emulator. HDMI and CEC inputs have never been switched from the
 phone, because an emulator has none; it uses the same code as the `input` tile.** `adb logcat -s
-hearth` lists the inputs a TV reports whenever hearth comes to the front.
+telka` lists the inputs a TV reports whenever telka comes to the front.
 
 ### Limits on Android
 
 - `command` tiles show a message, and a `[player]` table is ignored.
 - Styled (ASS) subtitles are shown as plain text.
 - A video stays paused after the TV wakes up or another app was in front.
-- Libraries need the storage permission; hearth asks when one is first opened. On Android 10 it
+- Libraries need the storage permission; telka asks when one is first opened. On Android 10 it
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
@@ -343,7 +343,7 @@ hearth` lists the inputs a TV reports whenever hearth comes to the front.
 - There is no search and there are no recommendations.
 - Port numbers are a guess from the order of the TV's input IDs. Set `input` if it picks the wrong
   one.
-- A changed icon appears after hearth restarts.
+- A changed icon appears after telka restarts.
 - Opening a console's input may not wake the console from standby.
 - Slint has only its Skia renderer on Android, which is most of the APK's size.
 

@@ -1,5 +1,5 @@
-# hearth configuration.
-# Copy to ~/.config/hearth/config.toml (or $XDG_CONFIG_HOME/hearth/config.toml).
+# telka configuration.
+# Copy to ~/.config/telka/config.toml (or $XDG_CONFIG_HOME/telka/config.toml).
 # This file is also the built-in default, used when no config exists.
 
 # Optional. The video player and extra arguments placed before the file name.

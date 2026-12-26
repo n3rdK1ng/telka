@@ -1499,7 +1499,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "hearth"
+name = "telka"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -1514,10 +1514,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "hearth-android"
+name = "telka-android"
 version = "0.1.0"
 dependencies = [
- "hearth",
+ "telka",
 ]
 
 [[package]]

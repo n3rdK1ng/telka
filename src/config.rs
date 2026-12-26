@@ -269,7 +269,7 @@ fn config_path(xdg_config_home: Option<OsString>, home: Option<&Path>) -> Option
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| home.map(|home| home.join(".config")))
-        .map(|dir| dir.join("hearth/config.toml"))
+        .map(|dir| dir.join("telka/config.toml"))
 }
 
 fn expand_home(path: &Path, home: Option<&Path>) -> PathBuf {
@@ -524,10 +524,10 @@ mod tests {
     #[test]
     fn config_path_prefers_an_absolute_xdg_dir() {
         let home = Some(Path::new(HOME));
-        let fallback = Some(PathBuf::from("/home/tv/.config/hearth/config.toml"));
+        let fallback = Some(PathBuf::from("/home/tv/.config/telka/config.toml"));
         assert_eq!(
             config_path(Some("/etc/xdg".into()), home),
-            Some("/etc/xdg/hearth/config.toml".into())
+            Some("/etc/xdg/telka/config.toml".into())
         );
         assert_eq!(config_path(Some("".into()), home), fallback);
         assert_eq!(config_path(None, home), fallback);

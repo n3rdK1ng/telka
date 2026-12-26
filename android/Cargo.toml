@@ -1,8 +1,8 @@
 [package]
-name = "hearth-android"
+name = "telka-android"
 version = "0.1.0"
 edition = "2024"
-description = "Packages hearth as an Android TV launcher"
+description = "Packages telka as an Android TV launcher"
 publish = false
 
 # A crate of its own, because link-time optimization needs a library that is only a cdylib.
@@ -10,11 +10,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-hearth = { path = "..", default-features = false, features = ["android"] }
+telka = { path = "..", default-features = false, features = ["android"] }
 
 [package.metadata.android]
-package = "dev.hearth"
-apk_name = "hearth"
+package = "dev.telka"
+apk_name = "telka"
 build_targets = ["armv7-linux-androideabi", "aarch64-linux-android"]
 # Written by hand: cargo-apk2 cannot generate a content provider.
 manifest_override = "AndroidManifest.xml"
@@ -27,5 +27,5 @@ min_sdk_version = 26
 target_sdk_version = 34
 
 [package.metadata.android.signing.android]
-path = "hearth.keystore"
+path = "telka.keystore"
 keystore_password = "android"

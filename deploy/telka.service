@@ -1,11 +1,11 @@
-# Starts hearth on tty1 instead of a login prompt. Not yet tested on hardware.
+# Starts telka on tty1 instead of a login prompt. Not yet tested on hardware.
 [Unit]
-Description=hearth TV launcher
+Description=telka TV launcher
 After=systemd-user-sessions.service getty@tty1.service
 Conflicts=getty@tty1.service
 
 [Service]
-ExecStart=/usr/local/bin/hearth
+ExecStart=/usr/local/bin/telka
 Restart=always
 RestartSec=2
 

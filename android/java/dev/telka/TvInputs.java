@@ -1,4 +1,4 @@
-package dev.hearth;
+package dev.telka;
 
 import android.content.Context;
 import android.content.Intent;
@@ -15,7 +15,7 @@ import android.util.Log;
  * one a tile means.
  */
 final class TvInputs {
-    private static final String TAG = "hearth";
+    private static final String TAG = "telka";
 
     private TvInputs() {}
 

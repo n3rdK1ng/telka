@@ -3,7 +3,7 @@
 -keepattributes SourceFile,LineNumberTable
 
 # Rust and Android call these by name.
--keep class dev.hearth.** { *; }
+-keep class dev.telka.** { *; }
 
 # Annotations and optional modules that are not there.
 -dontwarn **

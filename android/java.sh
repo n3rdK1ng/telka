@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compiles hearth's Java together with Media3 (ExoPlayer), and leaves the classes that are really
+# Compiles telka's Java together with Media3 (ExoPlayer), and leaves the classes that are really
 # used in the directory given as $1. cargo-apk2 could compile Java but not fetch libraries or remove
 # unused code. It does add everything in that directory to the APK. Called by build.sh.
 set -eu
@@ -60,7 +60,7 @@ jars="${jars#:}"
 
 rm -rf "$work/own" "$work/used.jar" "$classes"
 mkdir -p "$work/own" "$classes"
-javac -nowarn -d "$work/own" -classpath "$android_jar:$jars" java/dev/hearth/*.java
+javac -nowarn -d "$work/own" -classpath "$android_jar:$jars" java/dev/telka/*.java
 (cd "$work/own" && jar --create --file "$work/own.jar" .)
 (
     # The jars are separate arguments.

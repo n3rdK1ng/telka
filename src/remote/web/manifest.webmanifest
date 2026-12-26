@@ -1,6 +1,6 @@
 {
-  "name": "hearth remote",
-  "short_name": "hearth",
+  "name": "telka remote",
+  "short_name": "telka",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

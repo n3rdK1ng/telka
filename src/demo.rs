@@ -35,9 +35,9 @@ impl Demo {
     }
 }
 
-/// Does nothing unless `HEARTH_DEMO` is set to a directory.
+/// Does nothing unless `TELKA_DEMO` is set to a directory.
 pub fn start(shell: &mut Shell) {
-    let Some(dir) = std::env::var_os("HEARTH_DEMO") else {
+    let Some(dir) = std::env::var_os("TELKA_DEMO") else {
         return;
     };
     let dir = Path::new(&dir);
@@ -61,7 +61,7 @@ pub fn start(shell: &mut Shell) {
     let catalog = Catalog::new(apps, shell.nav.sections(), vec![], Prefs::default());
     shell.nav.set_apps(catalog.grid());
     shell.show_rows();
-    if let Ok(script) = std::env::var("HEARTH_DEMO_KEYS") {
+    if let Ok(script) = std::env::var("TELKA_DEMO_KEYS") {
         let steps = script.split_whitespace().map(str::to_owned).collect();
         Timer::single_shot(Duration::from_millis(100), move || step(steps));
     }

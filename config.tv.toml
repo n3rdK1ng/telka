@@ -1,12 +1,12 @@
 # The home screen for the living-room TV (Android TV 10). To install it, with TV being the
 # device's address:
-#   adb -s $TV push config.tv.toml /sdcard/Android/data/dev.hearth/files/config.toml
-#   adb -s $TV shell am force-stop dev.hearth
+#   adb -s $TV push config.tv.toml /sdcard/Android/data/dev.telka/files/config.toml
+#   adb -s $TV shell am force-stop dev.telka
 
 # Left out of "All apps". The phone remote can bring it back.
 hidden = ["com.mstar.netflixobserver"]
 
-# The phone remote. These are the defaults; without `input_app`, hearth asks Android which app of
+# The phone remote. These are the defaults; without `input_app`, telka asks Android which app of
 # the TV shows its inputs.
 [remote]
 enabled = true
@@ -23,7 +23,7 @@ title = "PlayStation 5"
 input = "com.mediatek.tvinput/.hdmi.HDMIInputService/HDMI100004"
 port = 1
 
-# Films from a USB drive or the TV's storage play in hearth. The name of a drive is in /storage.
+# Films from a USB drive or the TV's storage play in telka. The name of a drive is in /storage.
 # [[section.tile]]
 # kind = "library"
 # title = "Films"

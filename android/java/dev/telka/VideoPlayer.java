@@ -1,4 +1,4 @@
-package dev.hearth;
+package dev.telka;
 
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
@@ -46,7 +46,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Decodes videos onto a surface of their own, below hearth's window. It decides nothing: Rust tells
+ * Decodes videos onto a surface of their own, below telka's window. It decides nothing: Rust tells
  * it what to do, and hears about everything that changes. Used on the main thread only.
  */
 final class VideoPlayer implements Player.Listener {
@@ -54,7 +54,7 @@ final class VideoPlayer implements Player.Listener {
     private static final int BUFFER_BYTES = 32 << 20;
     private static final int REPORT_MS = 500;
 
-    private final HearthActivity activity;
+    private final TelkaActivity activity;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable report = this::report;
 
@@ -71,7 +71,7 @@ final class VideoPlayer implements Player.Listener {
     /** What {@link #select} can choose from. The index is the id that Rust knows. */
     private final List<TrackSelectionOverride> choices = new ArrayList<>();
 
-    VideoPlayer(HearthActivity activity) {
+    VideoPlayer(TelkaActivity activity) {
         this.activity = activity;
     }
 
@@ -162,7 +162,7 @@ final class VideoPlayer implements Player.Listener {
         player.addListener(this);
         player.setVideoSurfaceView(view);
 
-        mediaSession = new MediaSession(activity, "hearth");
+        mediaSession = new MediaSession(activity, "telka");
         mediaSession.setCallback(new SessionCallback(), handler);
         mediaSession.setActive(true);
 
@@ -332,7 +332,7 @@ final class VideoPlayer implements Player.Listener {
 
     @Override
     public void onPlayerError(PlaybackException error) {
-        android.util.Log.w("hearth", "playback failed", error);
+        android.util.Log.w("telka", "playback failed", error);
         fail(message(error));
     }
 
@@ -488,7 +488,7 @@ final class VideoPlayer implements Player.Listener {
                 : anchor == Cue.ANCHOR_TYPE_MIDDLE ? position - size / 2 : position;
     }
 
-    /** Orders from other apps, and media keys that did not go to hearth's window. */
+    /** Orders from other apps, and media keys that did not go to telka's window. */
     private final class SessionCallback extends MediaSession.Callback {
         @Override
         public boolean onMediaButtonEvent(android.content.Intent intent) {

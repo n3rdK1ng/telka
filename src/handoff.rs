@@ -15,7 +15,7 @@ use crate::launch::Launcher;
 use crate::nav::{Job, Snapshot};
 
 /// Set for the UI process to the path of the handoff file.
-const FILE_ENV: &str = "HEARTH_HANDOFF_FILE";
+const FILE_ENV: &str = "TELKA_HANDOFF_FILE";
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Handoff {
@@ -36,7 +36,7 @@ impl Handoff {
         let text = std::fs::read_to_string(path).ok()?;
         std::fs::remove_file(path).ok()?;
         toml::from_str(&text)
-            .inspect_err(|e| eprintln!("hearth: bad handoff file: {e}"))
+            .inspect_err(|e| eprintln!("telka: bad handoff file: {e}"))
             .ok()
     }
 }
@@ -49,7 +49,7 @@ pub fn file_from_env() -> Option<PathBuf> {
 /// Runs the UI process and, whenever it asks for one, a job in between.
 pub fn supervise() -> Result<ExitCode, String> {
     let dir = tempfile::Builder::new()
-        .prefix("hearth-ui-")
+        .prefix("telka-ui-")
         .tempdir()
         .map_err(|e| e.to_string())?;
     let file = dir.path().join("handoff.toml");

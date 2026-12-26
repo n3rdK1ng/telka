@@ -1,4 +1,4 @@
-//! Android: the entry point, and calls to `HearthActivity`, which does what needs the framework.
+//! Android: the entry point, and calls to `TelkaActivity`, which does what needs the framework.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -32,7 +32,7 @@ const ICON: u32 = 48;
 const HOME: &str = "/storage/emulated/0";
 
 bind_java_type! {
-    pub HearthActivity => "dev.hearth.HearthActivity",
+    pub TelkaActivity => "dev.telka.TelkaActivity",
     methods {
         fn apps() -> JString,
         fn launch(package: JString) -> JString,
@@ -56,7 +56,7 @@ bind_java_type! {
 fn android_main(app: AndroidApp) {
     if let Err(error) = run(app) {
         // Goes to logcat.
-        eprintln!("hearth: {error}");
+        eprintln!("telka: {error}");
     }
 }
 
@@ -129,9 +129,9 @@ fn run(app: AndroidApp) -> Result<(), String> {
     ui::show(shell)
 }
 
-/// `HearthActivity` calls this on Android's main thread.
+/// `TelkaActivity` calls this on Android's main thread.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_HearthActivity_homePressed(_: EnvUnowned<'_>) {
+extern "system" fn Java_dev_telka_TelkaActivity_homePressed(_: EnvUnowned<'_>) {
     let _ = slint::invoke_from_event_loop(|| ui::press(Action::Home, false));
 }
 
@@ -265,7 +265,7 @@ impl Shell {
             .map_err(|e| e.to_string())
             .and_then(|text| std::fs::write(file, text).map_err(|e| e.to_string()));
         if let Err(error) = result {
-            eprintln!("hearth: cannot save {}: {error}", file.display());
+            eprintln!("telka: cannot save {}: {error}", file.display());
         }
     }
 
@@ -306,7 +306,7 @@ impl Shell {
                 }
             }
             if let Err(error) = activity.call(|env, activity| activity.release_apks(env)) {
-                eprintln!("hearth: {error}");
+                eprintln!("telka: {error}");
             }
         });
     }
@@ -320,7 +320,7 @@ fn as_result(message: String) -> Result<(), String> {
 /// The Java activity. Its methods may be called from any thread.
 #[derive(Clone)]
 pub struct Activity {
-    java: Arc<Global<HearthActivity<'static>>>,
+    java: Arc<Global<TelkaActivity<'static>>>,
     /// The package that shows TV inputs, or nothing to let `TvInputs` find it.
     input_app: Arc<str>,
 }
@@ -333,7 +333,7 @@ impl Activity {
         let raw = app.activity_as_ptr().cast();
         vm.attach_current_thread(|env| {
             // SAFETY: the reference is valid while `app` lives, and is only borrowed here.
-            let activity = unsafe { env.as_cast_raw::<Global<HearthActivity>>(&raw)? };
+            let activity = unsafe { env.as_cast_raw::<Global<TelkaActivity>>(&raw)? };
             Ok(Self {
                 java: Arc::new(env.new_global_ref(activity.as_ref())?),
                 input_app: input_app.unwrap_or_default().into(),
@@ -343,7 +343,7 @@ impl Activity {
 
     pub fn call<T>(
         &self,
-        f: impl FnOnce(&mut Env, &HearthActivity) -> jni::errors::Result<T>,
+        f: impl FnOnce(&mut Env, &TelkaActivity) -> jni::errors::Result<T>,
     ) -> Result<T, String> {
         JavaVM::singleton()
             .and_then(|vm| vm.attach_current_thread(|env| f(env, self.java.as_ref())))
@@ -415,7 +415,7 @@ impl Activity {
                 let pixels: JByteArray = activity.icon(env, package, ICON as jint)?;
                 env.convert_byte_array(pixels)
             })
-            .inspect_err(|e| eprintln!("hearth: no icon for {package}: {e}"))
+            .inspect_err(|e| eprintln!("telka: no icon for {package}: {e}"))
             .ok()?;
         brand::remove_colour(&mut pixels);
         (pixels.len() == (ICON * ICON * 4) as usize)

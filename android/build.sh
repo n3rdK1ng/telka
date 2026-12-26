@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/android/apk/hearth.apk for 32-bit and 64-bit ARM, or for one of them:
+# Builds target/android/apk/telka.apk for 32-bit and 64-bit ARM, or for one of them:
 #   android/build.sh armv7-linux-androideabi
 set -eu
 cd "$(dirname "$0")"
@@ -19,9 +19,9 @@ if [ -z "${SSL_CERT_FILE:-}" ] && [ -f /etc/ssl/cert.pem ]; then
     export SSL_CERT_FILE=/etc/ssl/cert.pem
 fi
 
-if [ ! -f hearth.keystore ]; then
-    keytool -genkeypair -keystore hearth.keystore -storepass android -alias hearth \
-        -keyalg RSA -keysize 2048 -validity 10000 -dname CN=hearth
+if [ ! -f telka.keystore ]; then
+    keytool -genkeypair -keystore telka.keystore -storepass android -alias telka \
+        -keyalg RSA -keysize 2048 -validity 10000 -dname CN=telka
 fi
 
 ./java.sh "$PWD/../target/android/apk/classes"

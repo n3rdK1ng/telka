@@ -1,3 +1,3 @@
-//! Exports hearth's Android entry points from a shared library.
+//! Exports telka's Android entry points from a shared library.
 
-extern crate hearth as _;
+extern crate telka as _;

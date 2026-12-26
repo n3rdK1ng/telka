@@ -11,12 +11,12 @@ pub fn main() -> ExitCode {
         ui::run(None).map(|()| ExitCode::SUCCESS)
     };
     result.unwrap_or_else(|error| {
-        eprintln!("hearth: {error}");
+        eprintln!("telka: {error}");
         ExitCode::FAILURE
     })
 }
 
-/// True when the UI will hold the display through KMS. `HEARTH_HANDOFF=1` forces it for testing.
+/// True when the UI will hold the display through KMS. `TELKA_HANDOFF=1` forces it for testing.
 fn needs_handoff() -> bool {
-    ui::uses_kms() || std::env::var_os("HEARTH_HANDOFF").is_some_and(|value| value == "1")
+    ui::uses_kms() || std::env::var_os("TELKA_HANDOFF").is_some_and(|value| value == "1")
 }

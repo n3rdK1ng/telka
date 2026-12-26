@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 
-// hearth / Folder                                             Sat 26 December  16:41
+// telka / Folder                                             Sat 26 December  16:41
 export component Header inherits Rectangle {
     // Empty on the home screen.
     in property <string> title;
@@ -13,7 +13,7 @@ export component Header inherits Rectangle {
         height: 48 * Theme.u;
         spacing: 20 * Theme.u;
         Text {
-            text: "hearth";
+            text: "telka";
             color: root.title == "" ? Theme.text : Theme.muted;
             font-size: 32 * Theme.u;
             font-weight: 600;

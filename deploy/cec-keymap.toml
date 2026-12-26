@@ -1,8 +1,8 @@
-# HDMI-CEC remote buttons for hearth, loaded with ir-keytable. Not yet tested on hardware.
+# HDMI-CEC remote buttons for telka, loaded with ir-keytable. Not yet tested on hardware.
 # The kernel's default map sends KEY_OK and KEY_EXIT, which neither Slint nor the Linux
 # console understands, so those buttons must be mapped to ordinary keys.
 [[protocols]]
-name = "hearth-cec"
+name = "telka-cec"
 protocol = "cec"
 [protocols.scancodes]
 0x00 = "KEY_ENTER"     # Select

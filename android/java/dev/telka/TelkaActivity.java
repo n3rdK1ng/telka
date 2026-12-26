@@ -1,4 +1,4 @@
-package dev.hearth;
+package dev.telka;
 
 import android.Manifest;
 import android.app.NativeActivity;
@@ -25,10 +25,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** The parts of hearth that need the Android framework. Rust calls these from its own threads. */
-public final class HearthActivity extends NativeActivity {
+/** The parts of telka that need the Android framework. Rust calls these from its own threads. */
+public final class TelkaActivity extends NativeActivity {
     static {
-        System.loadLibrary("hearth_android");
+        System.loadLibrary("telka_android");
     }
 
     /** Labels by APK path and language. Reading one maps the app's whole APK into memory. */
@@ -39,7 +39,7 @@ public final class HearthActivity extends NativeActivity {
     private final List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
     private boolean stopped = true;
 
-    /** The Home button was pressed while hearth was already on screen. */
+    /** The Home button was pressed while telka was already on screen. */
     private static native void homePressed();
 
     @Override

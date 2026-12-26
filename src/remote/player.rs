@@ -1,4 +1,4 @@
-//! The seam between the phone remote and hearth's own video player.
+//! The seam between the phone remote and telka's own video player.
 //!
 //! The player lives on the UI thread. [`Shared`] holds a copy of its state for the server's threads,
 //! and passes their commands on.
@@ -159,7 +159,7 @@ impl PlayerControl for &'static Shared {
         let command = {
             let state = lock(&self.state);
             let Some((state, _)) = &*state else {
-                return Err("No video is open in hearth.".into());
+                return Err("No video is open in telka.".into());
             };
             match command {
                 PlayerCommand::Play => Command::Play,

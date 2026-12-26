@@ -1,4 +1,4 @@
-package dev.hearth;
+package dev.telka;
 
 import android.app.Activity;
 import android.app.ActivityManager;
@@ -49,7 +49,7 @@ import org.json.JSONObject;
  * It holds the application context, because it outlives the activity.
  */
 final class Remote {
-    private static final String TAG = "hearth";
+    private static final String TAG = "telka";
     private static final int TOASTS = 6;
     private static final long TOAST_MS = 3500;
 
@@ -113,7 +113,7 @@ final class Remote {
 
     // Launching
 
-    /** Whether hearth is on screen. Its own navigation can only be driven then. */
+    /** Whether telka is on screen. Its own navigation can only be driven then. */
     boolean foreground() {
         return foreground;
     }
@@ -137,7 +137,7 @@ final class Remote {
     }
 
     String front() {
-        return start(new Intent(context, HearthActivity.class));
+        return start(new Intent(context, TelkaActivity.class));
     }
 
     /** Opens the first of the URLs that the first able package accepts. Both are lists of lines. */
@@ -530,7 +530,7 @@ final class Remote {
 
     // Pairing
 
-    /** Shows the code over other apps; hearth's own screen draws it itself. Empty hides it. */
+    /** Shows the code over other apps; telka's own screen draws it itself. Empty hides it. */
     void showCode(String code) {
         main.post(() -> {
             main.removeCallbacksAndMessages(TAG);
@@ -559,7 +559,7 @@ final class Remote {
 
         @Override
         public void onActivityResumed(Activity activity) {
-            foreground = activity instanceof HearthActivity;
+            foreground = activity instanceof TelkaActivity;
             show(activity);
             // The permission may have been changed meanwhile.
             listen();

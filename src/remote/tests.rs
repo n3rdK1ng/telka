@@ -226,7 +226,7 @@ fn nothing_but_the_page_works_without_pairing() {
     for path in ["/api/state", "/api/events", "/api/apps", "/api/nothing"] {
         assert_eq!(tv.send("GET", path, "", "").status, 401, "{path}");
     }
-    let forged = "Cookie: hearth=\r\n";
+    let forged = "Cookie: telka=\r\n";
     let key = r#"{"key":"up"}"#;
     assert_eq!(tv.send("POST", "/api/key", "", key).status, 401);
     assert_eq!(tv.send("POST", "/api/key", forged, key).status, 401);
@@ -357,7 +357,7 @@ impl PlayerControl for FakePlayer {
             selected,
             supported: true,
         };
-        std::env::var_os("HEARTH_DEMO_PLAYER").map(|_| PlayerState {
+        std::env::var_os("TELKA_DEMO_PLAYER").map(|_| PlayerState {
             title: "Vesničko má středisková (1985)".into(),
             playing: self.0.load(Ordering::Relaxed),
             loading: false,

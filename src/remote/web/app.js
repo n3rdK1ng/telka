@@ -245,10 +245,10 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 
 // Now playing
 
-/** hearth's own player, if it is open, or the app that Android says is playing. */
+/** telka's own player, if it is open, or the app that Android says is playing. */
 function playing() {
   if (state?.player) {
-    return { ...state.player, own: true, app: 'hearth', artist: '', speed: state.player.playing && !state.player.loading ? 1 : 0, canSeek: true };
+    return { ...state.player, own: true, app: 'telka', artist: '', speed: state.player.playing && !state.player.loading ? 1 : 0, canSeek: true };
   }
   return state?.media ?? null;
 }
@@ -336,8 +336,8 @@ function renderPlaying() {
 
   $('no-access').hidden = state.mediaAccess;
   $('no-access-text').textContent = state.lowRam
-    ? 'hearth cannot see what is playing. Android 10 and older refuse this permission on devices with little memory, so this command may have no effect:'
-    : 'hearth cannot see what is playing. Allow it once from a computer:';
+    ? 'telka cannot see what is playing. Android 10 and older refuse this permission on devices with little memory, so this command may have no effect:'
+    : 'telka cannot see what is playing. Allow it once from a computer:';
   renderTracks(media?.tracks ?? []);
   renderPosition();
 }
@@ -549,7 +549,7 @@ for (const tab of document.querySelectorAll('[role=tab]')) {
 function render() {
   root.classList.toggle('foreground', state.foreground);
   root.classList.toggle('background', !state.foreground);
-  $('screen-text').textContent = state.foreground ? 'hearth is on screen' : 'Another app is on screen';
+  $('screen-text').textContent = state.foreground ? 'telka is on screen' : 'Another app is on screen';
   $('no-start').hidden = state.mayStart;
 
   const { level, muted } = state.volume;

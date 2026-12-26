@@ -1,6 +1,6 @@
 #[cfg(not(target_os = "android"))]
 fn main() -> std::process::ExitCode {
-    hearth::main()
+    telka::main()
 }
 
 /// Android loads the library in `android/` instead.

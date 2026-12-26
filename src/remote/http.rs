@@ -203,14 +203,14 @@ mod tests {
     #[test]
     fn parses_a_request_head() {
         let request = Request::parse(
-            "GET /api/icon?package=org.t&v=1 HTTP/1.1\r\nHost: 10.0.0.2:8080\r\nCOOKIE: a=1; hearth=xyz",
+            "GET /api/icon?package=org.t&v=1 HTTP/1.1\r\nHost: 10.0.0.2:8080\r\nCOOKIE: a=1; telka=xyz",
         )
         .unwrap();
         assert_eq!(request.path, "/api/icon");
         assert_eq!(request.query("package"), Some("org.t"));
         assert_eq!(request.query("pack"), None);
-        assert_eq!(request.cookie("hearth"), Some("xyz"));
-        assert_eq!(request.cookie("hear"), None);
+        assert_eq!(request.cookie("telka"), Some("xyz"));
+        assert_eq!(request.cookie("telk"), None);
         assert_eq!(Request::parse("nonsense"), None);
     }
 

@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>hearth</title>
+<title>telka</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0a0a0a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="hearth">
+<meta name="apple-mobile-web-app-title" content="telka">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-180.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
@@ -56,11 +56,11 @@
 
 <div id="app" hidden>
   <header>
-    <h1>hearth</h1>
+    <h1>telka</h1>
     <p id="connection" role="status">Reconnecting</p>
     <button id="menu-button" class="icon-button" popovertarget="menu" aria-label="More"><svg><use href="#i-more"/></svg></button>
     <div id="menu" popover>
-      <button data-front>Show hearth on the TV</button>
+      <button data-front>Show telka on the TV</button>
       <button id="unpair">Forget this phone</button>
     </div>
   </header>
@@ -90,13 +90,13 @@
 
     <aside id="no-access" class="notice" hidden>
       <p id="no-access-text"></p>
-      <div class="command"><code>adb shell cmd notification allow_listener dev.hearth/.MediaListener</code><button class="button" data-copy>Copy</button></div>
+      <div class="command"><code>adb shell cmd notification allow_listener dev.telka/.MediaListener</code><button class="button" data-copy>Copy</button></div>
     </aside>
 
     <section class="pad-area" aria-label="Navigation">
       <div class="screen">
         <p id="screen-text"></p>
-        <button id="front" class="button" data-front>Show hearth</button>
+        <button id="front" class="button" data-front>Show telka</button>
       </div>
       <div id="pad">
         <div class="ring">
@@ -130,7 +130,7 @@
 
     <aside id="no-start" class="notice" hidden>
       <p>Android blocks opening apps while another one is on screen. Allow it once from a computer:</p>
-      <div class="command"><code>adb shell appops set dev.hearth SYSTEM_ALERT_WINDOW allow</code><button class="button" data-copy>Copy</button></div>
+      <div class="command"><code>adb shell appops set dev.telka SYSTEM_ALERT_WINDOW allow</code><button class="button" data-copy>Copy</button></div>
     </aside>
 
     <section id="inputs-section" hidden>

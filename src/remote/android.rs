@@ -13,7 +13,7 @@ use serde_json::Value;
 use super::link::{Link, Service};
 use super::player::PlayerControl;
 use super::{Host, Server, auth, lock};
-use crate::android::{Activity, HearthActivity};
+use crate::android::{Activity, TelkaActivity};
 use crate::catalog::{Catalog, save};
 use crate::config::{self, Config};
 use crate::input::Action;
@@ -30,9 +30,9 @@ const YOUTUBE_APPS: &[&str] = &[
 const TWITCH_APPS: &[&str] = &["tv.twitch.android.app"];
 
 bind_java_type! {
-    JavaRemote => "dev.hearth.Remote",
+    JavaRemote => "dev.telka.Remote",
     type_map = {
-        HearthActivity => "dev.hearth.HearthActivity",
+        TelkaActivity => "dev.telka.TelkaActivity",
         AndroidActivity => "android.app.Activity",
     },
     constructors {
@@ -69,7 +69,7 @@ pub fn start(
         return Ok(());
     }
     let remote = activity.call(|env, activity| {
-        // SAFETY: HearthActivity is an android.app.Activity.
+        // SAFETY: TelkaActivity is an android.app.Activity.
         let base = unsafe { env.as_cast_raw::<AndroidActivity>(activity)? };
         let remote = JavaRemote::new(env, base.as_ref())?;
         env.new_global_ref(remote)
@@ -89,7 +89,7 @@ pub fn start(
         Box::new(host),
         player,
     )?;
-    println!("hearth: the phone remote listens on port {port}");
+    println!("telka: the phone remote listens on port {port}");
     let _ = SERVER.set(server);
     Ok(())
 }
@@ -119,7 +119,7 @@ fn address(port: u16) -> Option<String> {
 
 /// `Remote` calls this on Android's main thread.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_Remote_changed(_: EnvUnowned<'_>) {
+extern "system" fn Java_dev_telka_Remote_changed(_: EnvUnowned<'_>) {
     changed();
 }
 
@@ -173,7 +173,7 @@ impl Host for AndroidHost {
         if !self.call(|env, remote| remote.foreground(env))? {
             return match action {
                 Action::Home => self.front(),
-                _ => Err("Another app is on screen. The pad only moves hearth.".into()),
+                _ => Err("Another app is on screen. The pad only moves telka.".into()),
             };
         }
         slint::invoke_from_event_loop(move || ui::press(action, repeat)).map_err(|e| e.to_string())
@@ -186,7 +186,7 @@ impl Host for AndroidHost {
             remote.show_code(env, code)
         });
         if let Err(error) = result {
-            eprintln!("hearth: {error}");
+            eprintln!("telka: {error}");
         }
         let address = if paired {
             None
@@ -213,7 +213,7 @@ impl Host for AndroidHost {
             env.convert_byte_array(bytes)
         });
         bytes
-            .inspect_err(|e| eprintln!("hearth: no icon for {package}: {e}"))
+            .inspect_err(|e| eprintln!("telka: no icon for {package}: {e}"))
             .ok()
             .filter(|bytes| !bytes.is_empty())
     }

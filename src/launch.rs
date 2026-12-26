@@ -20,9 +20,7 @@ impl Launcher {
     pub fn new(player: Player) -> std::io::Result<Self> {
         let base = std::env::var_os("XDG_RUNTIME_DIR")
             .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
-        let runtime_dir = tempfile::Builder::new()
-            .prefix("hearth-")
-            .tempdir_in(base)?;
+        let runtime_dir = tempfile::Builder::new().prefix("telka-").tempdir_in(base)?;
         std::fs::write(runtime_dir.path().join("input.conf"), MPV_KEYS)?;
         Ok(Self {
             player,
@@ -103,14 +101,14 @@ mod tests {
             title: "x".into(),
             path: "/films/-x.mkv".into(),
         };
-        let (program, args) = command_line(&job, &player, Path::new("/run/hearth")).unwrap();
+        let (program, args) = command_line(&job, &player, Path::new("/run/telka")).unwrap();
         assert_eq!(program, "mpv");
         assert_eq!(
             args,
             [
                 "--fullscreen",
-                "--input-ipc-server=/run/hearth/mpv.sock",
-                "--input-conf=/run/hearth/input.conf",
+                "--input-ipc-server=/run/telka/mpv.sock",
+                "--input-conf=/run/telka/input.conf",
                 "--hwdec=auto",
                 "--",
                 "/films/-x.mkv",
@@ -132,7 +130,7 @@ mod tests {
     #[test]
     fn a_missing_player_is_an_error_message() {
         let player = Player {
-            command: "hearth-no-such-player".into(),
+            command: "telka-no-such-player".into(),
             ..Player::default()
         };
         let launcher = Launcher::new(player).unwrap();

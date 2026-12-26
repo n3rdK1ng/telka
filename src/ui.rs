@@ -328,7 +328,7 @@ impl Shell {
         }
     }
 
-    /// Another app covers hearth and Android brings it back, so there is nothing to wait for.
+    /// Another app covers telka and Android brings it back, so there is nothing to wait for.
     #[cfg(target_os = "android")]
     fn launch(&mut self, job: Job) {
         if let Job::Play { title, path } = &job

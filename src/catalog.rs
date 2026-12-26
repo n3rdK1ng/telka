@@ -68,7 +68,7 @@ impl Prefs {
     pub fn load(file: &Path) -> Self {
         let text = std::fs::read_to_string(file).unwrap_or_default();
         toml::from_str(&text)
-            .inspect_err(|e| eprintln!("hearth: {}: {e}", file.display()))
+            .inspect_err(|e| eprintln!("telka: {}: {e}", file.display()))
             .unwrap_or_default()
     }
 }

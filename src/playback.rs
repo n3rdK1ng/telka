@@ -66,7 +66,7 @@ impl Playback {
             .record(&state.path, state.position_ms, state.duration_ms);
         if let Err(error) = self.history.save(&self.history_file) {
             eprintln!(
-                "hearth: cannot save {}: {error}",
+                "telka: cannot save {}: {error}",
                 self.history_file.display()
             );
         }
@@ -176,7 +176,7 @@ impl Shell {
         self.playback.pictures.clear();
         self.show_subtitle_pictures();
         if let Err(error) = self.runner.close_video() {
-            eprintln!("hearth: {error}");
+            eprintln!("telka: {error}");
         }
         // The folder shows how far the video was played.
         self.refresh_listing();
@@ -295,7 +295,7 @@ fn texts(mut env: EnvUnowned<'_>, first: &JString<'_>, second: &JString<'_>) -> 
 // `VideoPlayer` calls these on Android's main thread.
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_progress(
+extern "system" fn Java_dev_telka_VideoPlayer_progress(
     _: EnvUnowned<'_>,
     _: JClass<'_>,
     session: jint,
@@ -319,7 +319,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_progress(
 
 /// The shape of the picture, once it is known.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_shape(
+extern "system" fn Java_dev_telka_VideoPlayer_shape(
     _: EnvUnowned<'_>,
     _: JClass<'_>,
     session: jint,
@@ -331,7 +331,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_shape(
 /// One line per track: "a" or "s", its id, "+" if selected or "-" if not supported, and its label,
 /// separated by tabs.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_tracks<'l>(
+extern "system" fn Java_dev_telka_VideoPlayer_tracks<'l>(
     env: EnvUnowned<'l>,
     _: JClass<'l>,
     session: jint,
@@ -369,7 +369,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_tracks<'l>(
 
 /// Replaces the subtitles on screen. Pictures follow one by one.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_subtitles<'l>(
+extern "system" fn Java_dev_telka_VideoPlayer_subtitles<'l>(
     env: EnvUnowned<'l>,
     _: JClass<'l>,
     session: jint,
@@ -389,7 +389,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_subtitles<'l>(
 
 /// `x`, `y`, `width` and `height` are fractions of the screen; the pixels are premultiplied RGBA.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_subtitlePicture<'l>(
+extern "system" fn Java_dev_telka_VideoPlayer_subtitlePicture<'l>(
     mut env: EnvUnowned<'l>,
     _: JClass<'l>,
     session: jint,
@@ -431,7 +431,7 @@ impl Shell {
 
 /// The video ended by itself.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_ended(
+extern "system" fn Java_dev_telka_VideoPlayer_ended(
     _: EnvUnowned<'_>,
     _: JClass<'_>,
     session: jint,
@@ -444,7 +444,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_ended(
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_failed<'l>(
+extern "system" fn Java_dev_telka_VideoPlayer_failed<'l>(
     mut env: EnvUnowned<'l>,
     _: JClass<'l>,
     session: jint,
@@ -458,7 +458,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_failed<'l>(
 
 /// Returns whether the key controls the player.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_mediaKey(
+extern "system" fn Java_dev_telka_VideoPlayer_mediaKey(
     _: EnvUnowned<'_>,
     _: JClass<'_>,
     key_code: jint,
@@ -476,7 +476,7 @@ extern "system" fn Java_dev_hearth_VideoPlayer_mediaKey(
 
 /// Another app or device asked for a position through the media session.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_hearth_VideoPlayer_seekRequested(
+extern "system" fn Java_dev_telka_VideoPlayer_seekRequested(
     _: EnvUnowned<'_>,
     _: JClass<'_>,
     position: jlong,

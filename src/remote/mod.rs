@@ -41,13 +41,13 @@ use player::{PlayerCommand, PlayerControl};
 const MAX_REQUESTS: usize = 24;
 /// Phones with the page open.
 const MAX_LISTENERS: usize = 8;
-const COOKIE: &str = "hearth";
+const COOKIE: &str = "telka";
 /// 400 days, the longest that browsers accept. Every visit renews it.
 const COOKIE_AGE: u32 = 400 * 24 * 60 * 60;
 
 /// What the server needs from the TV. Errors are messages for the user.
 pub trait Host: Send + Sync + 'static {
-    /// Drives hearth itself. `repeat` is true while a button is held.
+    /// Drives telka itself. `repeat` is true while a button is held.
     fn press(&self, action: Action, repeat: bool) -> Result<(), String>;
     /// Shows a pairing code on the TV, or hides it. `paired` tells whether any phone is paired.
     fn show_code(&self, code: Option<&str>, paired: bool);
@@ -461,7 +461,7 @@ impl Server {
             let state = match self.state() {
                 Ok(state) => state,
                 Err(error) => {
-                    eprintln!("hearth: {error}");
+                    eprintln!("telka: {error}");
                     continue;
                 }
             };

@@ -1,4 +1,4 @@
-package dev.hearth;
+package dev.telka;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -14,11 +14,11 @@ import java.util.Locale;
 
 /**
  * Hands video files to a player as content URIs, because Android forbids file URIs between apps.
- * It is not exported: a player can only read a URI that hearth granted to it.
+ * It is not exported: a player can only read a URI that telka granted to it.
  */
 public final class VideoProvider extends ContentProvider {
     static Intent viewIntent(String path) {
-        Uri uri = new Uri.Builder().scheme("content").authority("dev.hearth.videos").path(path).build();
+        Uri uri = new Uri.Builder().scheme("content").authority("dev.telka.videos").path(path).build();
         return new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, mimeType(path))
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
