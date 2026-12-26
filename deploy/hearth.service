@@ -1,0 +1,30 @@
+# Starts hearth on tty1 instead of a login prompt. Not yet tested on hardware.
+[Unit]
+Description=hearth TV launcher
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStart=/usr/local/bin/hearth
+Restart=always
+RestartSec=2
+
+User=tv
+# DRM, GPU rendering, evdev input and the console.
+SupplementaryGroups=video render input tty
+# A login session provides XDG_RUNTIME_DIR, and lets kiosk compositors such as cage run.
+PAMName=login
+
+# mpv reads its keys from the terminal, so stdin must be the console.
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+UtmpIdentifier=tty1
+UtmpMode=user
+
+[Install]
+WantedBy=multi-user.target

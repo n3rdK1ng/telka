@@ -1,0 +1,15 @@
+# HDMI-CEC remote buttons for hearth, loaded with ir-keytable. Not yet tested on hardware.
+# The kernel's default map sends KEY_OK and KEY_EXIT, which neither Slint nor the Linux
+# console understands, so those buttons must be mapped to ordinary keys.
+[[protocols]]
+name = "hearth-cec"
+protocol = "cec"
+[protocols.scancodes]
+0x00 = "KEY_ENTER"     # Select
+0x01 = "KEY_UP"
+0x02 = "KEY_DOWN"
+0x03 = "KEY_LEFT"
+0x04 = "KEY_RIGHT"
+0x09 = "KEY_HOME"      # Root menu
+0x0d = "KEY_ESC"       # Exit
+0x2b = "KEY_ENTER"
