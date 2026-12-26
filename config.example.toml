@@ -1,0 +1,36 @@
+# hearth configuration.
+# Copy to ~/.config/hearth/config.toml (or $XDG_CONFIG_HOME/hearth/config.toml).
+# This file is also the built-in default, used when no config exists.
+
+# Optional. The video player and extra arguments placed before the file name.
+[player]
+command = "mpv"
+args = []
+
+# Each [[section]] is one row on the home screen, in this order.
+[[section]]
+name = "Apps"
+
+# A "command" tile runs a program and waits for it to exit.
+# `cage` is a kiosk compositor; without a desktop a browser needs one.
+[[section.tile]]
+kind = "command"
+title = "YouTube"
+command = "cage"
+args = ["--", "chromium", "--kiosk", "https://www.youtube.com"]
+
+[[section.tile]]
+kind = "command"
+title = "Web"
+command = "cage"
+args = ["--", "chromium", "--start-fullscreen"]
+
+[[section]]
+name = "Library"
+
+# A "library" tile browses a directory of folders and video files.
+# A leading ~ means the home directory.
+[[section.tile]]
+kind = "library"
+title = "Videos"
+path = "~/Videos"
