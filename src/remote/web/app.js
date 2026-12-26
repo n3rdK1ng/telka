@@ -20,14 +20,14 @@ function icon(name) {
 
 // Talking to the TV
 
-async function request(path, body) {
+async function request(path, body, patience = 10000) {
   const post = body !== undefined;
   let response;
   try {
     response = await fetch(`/api/${path}`, {
       method: post ? 'POST' : 'GET',
       body: post ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout?.(10000),
+      signal: AbortSignal.timeout?.(patience),
     });
   } catch {
     throw new Error('The TV does not answer. Is it on, and on the same network?');
@@ -75,6 +75,7 @@ function connect() {
   };
   events.onerror = () => {
     root.classList.add('offline');
+    $('connection').textContent = 'Reconnecting';
     // The browser retries by itself unless the TV refused.
     if (events?.readyState === EventSource.CLOSED) {
       disconnect();
@@ -101,7 +102,7 @@ function showPairing() {
   if (!$('pair').hidden) return;
   disconnect();
   $('app').hidden = true;
-  $('sheet').close();
+  document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
   $('pair').hidden = false;
   askForCode();
 }
@@ -127,9 +128,9 @@ async function askForCode() {
   }
 }
 
-function showDigits() {
-  const digits = $('code').value;
-  document.querySelectorAll('.slots i').forEach((slot, index) => {
+function showDigits(input) {
+  const digits = input.value;
+  input.parentElement.querySelectorAll('.slots i').forEach((slot, index) => {
     slot.textContent = digits[index] ?? '';
     slot.classList.toggle('current', index === Math.min(digits.length, 5));
   });
@@ -138,7 +139,7 @@ function showDigits() {
 $('code').addEventListener('input', async () => {
   const input = $('code');
   input.value = input.value.replace(/\D/g, '');
-  showDigits();
+  showDigits(input);
   if (input.value.length < 6) return;
   try {
     await request('pair', { code: input.value });
@@ -149,7 +150,7 @@ $('code').addEventListener('input', async () => {
     pairText(error.message, true);
   }
   input.value = '';
-  showDigits();
+  showDigits(input);
 });
 $('pair-again').addEventListener('click', askForCode);
 
@@ -195,11 +196,48 @@ function onPress(button, act, repeats) {
   button.addEventListener('click', (event) => event.detail === 0 && act(false));
 }
 
+/**
+ * OK and Back do something else in many apps when they are held, so there they wait for the finger:
+ * what it is, a tap or a long press, is only known then. telka itself needs no waiting.
+ */
+function onTapOrHold(button, key) {
+  let timer;
+  let phase = '';
+  const begin = (event) => {
+    if (event.button !== 0) return;
+    button.setPointerCapture(event.pointerId);
+    button.classList.add('pressed');
+    navigator.vibrate?.(8);
+    if (state.foreground) {
+      enqueue('key', { key });
+      return;
+    }
+    phase = 'tap';
+    timer = setTimeout(() => {
+      phase = 'hold';
+      navigator.vibrate?.(16);
+      enqueue('key', { key, hold: 'start' });
+    }, 450);
+  };
+  const end = (event) => {
+    clearTimeout(timer);
+    button.classList.remove('pressed');
+    if (phase === 'hold') enqueue('key', { key, hold: 'end' });
+    else if (phase === 'tap' && event.type === 'pointerup') enqueue('key', { key });
+    phase = '';
+  };
+  button.addEventListener('pointerdown', begin);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, end);
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('click', (event) => event.detail === 0 && enqueue('key', { key }));
+}
+
 const ARROWS = ['up', 'down', 'left', 'right'];
 
 for (const button of document.querySelectorAll('[data-key]')) {
   const { key } = button.dataset;
-  onPress(button, (repeat) => enqueue('key', { key, repeat }, repeat), ARROWS.includes(key));
+  if (key === 'ok' || key === 'back') onTapOrHold(button, key);
+  else onPress(button, (repeat) => enqueue('key', { key, repeat }, repeat), ARROWS.includes(key));
 }
 
 let volumeCheck;
@@ -209,6 +247,8 @@ for (const button of document.querySelectorAll('[data-volume]')) {
     const before = JSON.stringify(state.volume);
     enqueue('volume', { action }, repeat);
     clearTimeout(volumeCheck);
+    // The keys of the TV's remote service may also reach a soundbar, whose volume nobody reports.
+    if (state.system?.status === 'ready') return;
     const { level, max } = state.volume;
     if ((action === 'up' && level >= max) || (action === 'down' && level === 0) || state.volume.fixed) return;
     volumeCheck = setTimeout(() => {
@@ -220,7 +260,7 @@ for (const button of document.querySelectorAll('[data-volume]')) {
 const KEYBOARD = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', Backspace: 'back' };
 document.addEventListener('keydown', (event) => {
   const key = KEYBOARD[event.key];
-  if (!key || $('app').hidden || $('remote').hidden || $('sheet').open || event.target !== document.body) return;
+  if (!key || $('app').hidden || $('remote').hidden || document.querySelector('dialog[open]') || event.target !== document.body) return;
   event.preventDefault();
   if (!event.repeat || ARROWS.includes(key)) enqueue('key', { key, repeat: event.repeat }, event.repeat);
 });
@@ -241,6 +281,172 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     if (copied) getSelection().removeAllRanges();
     toast(copied ? 'Copied.' : 'Selected. Copy it from the menu.');
   });
+}
+
+// Power. The TV cannot be woken from here: telka sleeps with it.
+
+$('power').addEventListener('click', async () => {
+  const asleep = state.system.on === false;
+  if (await tell('power', { on: asleep }) && !asleep) toast('Turning the TV off');
+});
+
+// The TV's own remote service, which telka uses to control other apps
+
+const sheets = document.querySelectorAll('dialog');
+for (const sheet of sheets) {
+  sheet.querySelector('[data-close]')?.addEventListener('click', () => sheet.close());
+  sheet.addEventListener('click', (event) => event.target === sheet && sheet.close());
+}
+
+window.visualViewport?.addEventListener('resize', () => {
+  const { height, offsetTop } = visualViewport;
+  root.style.setProperty('--keyboard', `${Math.max(0, Math.round(innerHeight - height - offsetTop))}px`);
+});
+
+function note(id, text, isError = false) {
+  $(id).textContent = text;
+  $(id).classList.toggle('error', isError);
+}
+
+let controlAttempt = 0;
+async function askForControlCode() {
+  const attempt = ++controlAttempt;
+  $('control-code').value = '';
+  showDigits($('control-code'));
+  $('control-again').disabled = true;
+  note('control-note', 'Asking the TV for a code');
+  try {
+    // The first time, telka also makes a key for itself, which is slow on a TV.
+    await request('system/pair/start', {}, 60000);
+    if (attempt === controlAttempt) note('control-note', 'Type the six characters that the TV shows now.');
+  } catch (error) {
+    if (attempt === controlAttempt) note('control-note', error.message, true);
+  }
+  if (attempt === controlAttempt) $('control-again').disabled = false;
+}
+
+$('control-start').addEventListener('click', () => {
+  $('control-sheet').showModal();
+  // At once, because iOS opens its keyboard only in answer to a tap.
+  $('control-code').focus();
+  askForControlCode();
+});
+$('control-again').addEventListener('click', () => {
+  $('control-code').focus();
+  askForControlCode();
+});
+$('control-code').addEventListener('input', async () => {
+  const input = $('control-code');
+  input.value = input.value.toUpperCase().replace(/[^0-9A-F]/g, '');
+  showDigits(input);
+  if (input.value.length < 6) return;
+  try {
+    await request('system/pair', { code: input.value }, 30000);
+    controlAttempt = 0;
+    $('control-sheet').close();
+    toast('Connected. The pad now works in every app.');
+  } catch (error) {
+    note('control-note', error.message, true);
+  }
+  input.value = '';
+  showDigits(input);
+});
+$('control-sheet').addEventListener('close', () => {
+  // Takes the code off the TV.
+  if (controlAttempt) request('system/pair/cancel', {}, 30000).catch(() => {});
+  controlAttempt = 0;
+});
+
+// Typing. The field here and the one on the TV start out equal in what was typed here, so only the
+// difference is sent. One request at a time, and each takes along everything typed meanwhile.
+
+let typed = '';
+let entered = false;
+let typing = false;
+
+async function sendText() {
+  if (typing) return;
+  typing = true;
+  const input = $('text');
+  while (input.value !== typed || entered) {
+    const target = input.value;
+    const enter = entered;
+    entered = false;
+    const [before, after] = [[...typed], [...target]];
+    let same = 0;
+    while (same < before.length && before[same] === after[same]) same++;
+    typed = target;
+    try {
+      await request('text', { delete: before.length - same, text: after.slice(same).join(''), enter });
+      renderTyping();
+    } catch (error) {
+      note('type-note', error.message, true);
+    }
+    if (enter) {
+      input.value = input.value.startsWith(target) ? input.value.slice(target.length) : '';
+      typed = '';
+    }
+  }
+  typing = false;
+}
+
+function renderTyping() {
+  const field = state.system?.field;
+  if (field) note('type-note', field.label ? `Typing into “${field.label}”` : 'Typing into the field on the TV');
+  else note('type-note', 'The TV reports no text field. If nothing appears, select one with the pad first.');
+}
+
+/** Also deletes what was in the field on the TV before. */
+function erase() {
+  const input = $('text');
+  if (input.value) {
+    input.value = [...input.value].slice(0, -1).join('');
+    sendText();
+  } else {
+    enqueue('text', { delete: 1 }, true);
+  }
+}
+
+$('type').addEventListener('click', () => {
+  $('text').value = typed = '';
+  renderTyping();
+  $('type-sheet').showModal();
+  $('text').focus();
+});
+$('text').addEventListener('input', sendText);
+$('text').addEventListener('keydown', (event) => {
+  if (event.key === 'Backspace' && !$('text').value) erase();
+});
+$('type-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  entered = true;
+  sendText();
+});
+onPress($('erase'), erase, true);
+// Otherwise the tap would take the focus from the field and close the keyboard.
+$('erase').addEventListener('pointerdown', (event) => event.preventDefault());
+
+function renderSystem() {
+  const { status, on, app, field } = state.system;
+  const paired = ['ready', 'connecting', 'unavailable'].includes(status);
+  const asleep = on === false;
+  root.classList.toggle('controls', !state.foreground && ['ready', 'connecting'].includes(status));
+  root.classList.toggle('has-field', Boolean(field));
+  root.classList.toggle('asleep', asleep);
+  if (asleep) $('connection').textContent = 'The TV is asleep';
+  $('power').hidden = !paired;
+  $('power').ariaLabel = asleep ? 'The TV is asleep' : 'Turn the TV off';
+
+  $('control').hidden = !['unpaired', 'refused', 'unavailable'].includes(status);
+  $('control-text').textContent = {
+    unpaired: 'So far the pad moves only telka. Connect it to the TV’s own remote service once.',
+    refused: 'The TV and telka no longer trust each other. Connect them again.',
+    unavailable: 'The TV’s remote service does not answer. It may be disabled in the TV’s settings, under Apps, or have forgotten telka.',
+  }[status] ?? '';
+
+  const title = apps.find((other) => other.package === app)?.title;
+  $('screen-text').textContent = state.foreground ? 'telka is on screen' : `${title ?? 'Another app'} is on screen`;
+  if ($('type-sheet').open && !typing && !$('type-note').classList.contains('error')) renderTyping();
 }
 
 // Now playing
@@ -313,12 +519,15 @@ $('art').addEventListener('load', () => $('art').classList.add('shown'));
 function renderPlaying() {
   const media = playing();
   // Without access to sessions, media keys still work and Android tells whether there is sound.
-  const blind = !media && !state.mediaAccess;
+  const byKey = !media && !state.foreground && state.system.status === 'ready';
+  const blind = !media && (byKey || !state.mediaAccess);
   root.classList.toggle('is-playing', media ? media.playing : blind && state.sounding);
   $('title').textContent = media ? media.title || media.app : blind && state.sounding ? 'Something is playing' : 'Nothing is playing';
-  $('artist').textContent = media ? media.artist : blind ? 'Play, pause and skip still work' : 'Start something from Apps';
+  $('artist').textContent = media ? media.artist : byKey ? 'The buttons go to the app on screen' : blind ? 'Play, pause and skip still work' : 'Start something from Apps';
   $('source').textContent = media ? media.app : '';
 
+  document.querySelector('.transport').classList.toggle('has-six', byKey);
+  for (const action of ['rewind', 'forward']) document.querySelector(`[data-media=${action}]`).hidden = !byKey;
   $('seek').disabled = !media?.canSeek || !media.duration;
   for (const button of document.querySelectorAll('[data-media]')) {
     const { media: action } = button.dataset;
@@ -487,8 +696,6 @@ $('arrange').addEventListener('click', () => {
   $('sheet').showModal();
   renderRows();
 });
-$('sheet-close').addEventListener('click', () => $('sheet').close());
-$('sheet').addEventListener('click', (event) => event.target === $('sheet') && $('sheet').close());
 
 // Inputs and links
 
@@ -549,7 +756,7 @@ for (const tab of document.querySelectorAll('[role=tab]')) {
 function render() {
   root.classList.toggle('foreground', state.foreground);
   root.classList.toggle('background', !state.foreground);
-  $('screen-text').textContent = state.foreground ? 'telka is on screen' : 'Another app is on screen';
+  renderSystem();
   $('no-start').hidden = state.mayStart;
 
   const { level, muted } = state.volume;
@@ -569,5 +776,6 @@ function render() {
 
 // Without a touch listener, iOS never shows the pressed state of a button.
 document.addEventListener('touchstart', () => {}, { passive: true });
-showDigits();
+showDigits($('code'));
+showDigits($('control-code'));
 connect();

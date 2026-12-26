@@ -74,7 +74,9 @@ header h1 { font-size: 17px; }
   margin-left: auto; padding-right: 8px; font-size: 13px; color: var(--muted);
   opacity: 0; transition: opacity 200ms ease;
 }
-.offline #connection { opacity: 1; }
+:is(.offline, .asleep) #connection { opacity: 1; }
+#power { transition: transform 140ms var(--ease-out), color 200ms ease; }
+.asleep #power { color: var(--faint); }
 #menu-button { margin-right: -12px; }
 
 /* Grows out of the button that opens it. */
@@ -132,6 +134,9 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 #source { position: absolute; inset: auto 72px 0; font-size: 12px; line-height: 1.2; text-align: center; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .transport { display: grid; grid-template-columns: 1fr 44px 52px 44px 1fr; align-items: center; justify-items: center; gap: 12px; margin-top: 6px; }
+/* Rewind and fast-forward appear for apps that do not say what they play. */
+.transport.has-six { grid-template-columns: repeat(3, 1fr) 52px repeat(3, 1fr); gap: 0; }
+.has-six .icon-button { width: min(44px, 100%); }
 .transport > :first-child { justify-self: start; margin-left: -12px; color: var(--muted); }
 .play { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--text); color: var(--bg); }
 .play:disabled { background: var(--line); color: var(--faint); opacity: 1; }
@@ -145,6 +150,9 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 #tracks [aria-pressed=true] { border-color: var(--text); }
 
 .notice { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--muted); }
+#control { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#control h2 { color: var(--text); font-size: 14px; }
+#control p { margin-top: 2px; text-wrap: pretty; }
 .command { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .command code { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
 
@@ -155,10 +163,19 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 .screen { height: 36px; margin: 20px 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #screen-text { font-size: 13px; color: var(--muted); }
 #front { transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out), visibility 160ms; }
-.foreground #front { opacity: 0; visibility: hidden; }
+.screen-actions { display: flex; align-items: center; gap: 4px; margin-right: -8px; }
+#type { position: relative; transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out), visibility 160ms; }
+/* A text field on the TV has the focus. */
+#type::after {
+  content: ""; position: absolute; top: 9px; right: 7px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); box-shadow: 0 0 0 2px var(--bg); opacity: 0; transition: opacity 160ms ease;
+}
+.has-field #type::after { opacity: 1; }
+.foreground #front, html:not(.controls) #type { opacity: 0; visibility: hidden; }
+html:not(.controls) .screen-actions { margin-right: -48px; }
 
 #pad { position: relative; width: min(264px, 72vw); aspect-ratio: 1; margin: auto; flex: none; transition: opacity 160ms var(--ease-out); }
-.background #pad { opacity: .35; }
+.background:not(.controls) #pad { opacity: .35; }
 /* Four quarters of a circle, turned by 45 degrees so that each points in its direction. */
 .ring {
   position: absolute; inset: 0; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 1px; overflow: hidden;
@@ -182,7 +199,7 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 .keys { display: grid; grid-template-columns: 56px 56px 1fr; gap: 12px; margin-top: 24px; padding-bottom: 20px; }
 .key { height: 56px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 14px; touch-action: none; }
 .key.pressed { background: var(--pressed); }
-.background .key[data-key=back] { opacity: .35; }
+.background:not(.controls) .key[data-key=back] { opacity: .35; }
 .volume { display: grid; grid-template-columns: 1fr 1.2fr 1fr; height: 56px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .volume button { display: flex; align-items: center; justify-content: center; gap: 6px; touch-action: none; }
 .volume button.pressed { background: var(--pressed); }
@@ -197,7 +214,7 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 .field { display: flex; margin-top: 10px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; }
 .field:focus-within { border-color: var(--faint); }
 /* iOS zooms into fields with text smaller than 16 px. */
-#url { flex: 1; min-width: 0; height: 40px; padding: 0 10px; font: inherit; font-size: 16px; color: inherit; background: none; border: 0; outline: 0; }
+:is(#url, #text) { flex: 1; min-width: 0; height: 40px; padding: 0 10px; font: inherit; font-size: 16px; color: inherit; background: none; border: 0; outline: 0; }
 ::placeholder { color: var(--faint); opacity: 1; }
 .field .button { min-height: 40px; }
 
@@ -225,7 +242,8 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 /* Sheet */
 
 dialog {
-  width: 100%; max-width: 460px; max-height: 82dvh; margin: auto auto 0; padding: 0; overflow: hidden;
+  /* Browsers lay the page out as if their keyboard were not there. The script knows its height. */
+  width: 100%; max-width: 460px; max-height: 82dvh; margin: auto auto var(--keyboard, 0); padding: 0; overflow: hidden;
   color: inherit; background: var(--bg); border: 1px solid var(--line-strong); border-bottom: 0; border-radius: 20px 20px 0 0;
   transform: translateY(100%);
   transition: transform 220ms var(--ease-drawer), display 220ms allow-discrete, overlay 220ms allow-discrete;
@@ -238,6 +256,12 @@ dialog[open]::backdrop { opacity: 1; }
   dialog[open]::backdrop { opacity: 0; }
 }
 dialog .heading { padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--line); }
+dialog .otp { max-width: 340px; }
+.sheet-body { padding: 14px 20px calc(20px + env(safe-area-inset-bottom)); }
+.sheet-body p { min-height: 1.45em; font-size: 14px; color: var(--muted); text-wrap: pretty; }
+.sheet-body p.error { color: var(--accent); }
+#erase { width: 40px; height: 40px; color: var(--muted); touch-action: none; }
+#erase.pressed { background: var(--pressed); }
 #rows { overflow-y: auto; overscroll-behavior: contain; padding: 4px 10px calc(16px + env(safe-area-inset-bottom)) 20px; }
 #rows li { display: flex; align-items: center; height: 52px; }
 #rows li > span { flex: 1; min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
