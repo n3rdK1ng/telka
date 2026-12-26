@@ -183,19 +183,29 @@ time { position: absolute; bottom: 0; left: 0; font-size: 12px; line-height: 1; 
 
 #remote { flex: 1; display: flex; flex-direction: column; }
 .pad-area { flex: 1; display: flex; flex-direction: column; }
-.screen { height: 36px; margin: 20px 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-#screen-text { font-size: 13px; color: var(--muted); }
-#front { transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out), visibility 160ms; }
-.screen-actions { display: flex; align-items: center; gap: 4px; margin-right: -8px; }
-#type { position: relative; transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out), visibility 160ms; }
+.screen { height: 36px; margin: 20px 0 16px; display: flex; align-items: center; gap: 12px; }
+/* The old and the new app lie on top of each other while one gives way to the other. */
+#on-screen { flex: 1; min-width: 0; display: grid; }
+.on-screen { grid-area: 1 / 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.on-screen > div { min-width: 0; }
+.on-screen .picture { flex: none; width: 64px; border-radius: var(--radius); }
+.stand-in { position: absolute; inset: 0; display: grid; place-items: center; font-size: 15px; font-weight: 600; color: var(--muted); }
+.stand-in .filled { width: 16px; height: 14px; color: var(--text); }
+.on-screen p { font-size: 15px; font-weight: 600; line-height: 20px; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.on-screen small {
+  display: flex; align-items: center; gap: 6px; color: var(--muted);
+  font: 500 10px/14px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; text-transform: uppercase;
+}
+.on-screen small::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--text); transition: background-color 200ms ease; }
+.offline .on-screen small::before { background: var(--line-strong); }
+#type { position: relative; margin-right: -8px; transition: opacity 160ms var(--ease-out), transform 140ms var(--ease-out), visibility 160ms; }
 /* A text field on the TV has the focus. */
 #type::after {
   content: ""; position: absolute; top: 9px; right: 7px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--accent); box-shadow: 0 0 0 2px var(--bg); opacity: 0; transition: opacity 160ms ease;
 }
 .has-field #type::after { opacity: 1; }
-.foreground #front, html:not(.controls) #type { opacity: 0; visibility: hidden; }
-html:not(.controls) .screen-actions { margin-right: -48px; }
+html:not(.controls) #type { opacity: 0; visibility: hidden; }
 
 #pad { position: relative; width: min(264px, 72vw); aspect-ratio: 1; margin: auto; flex: none; transition: opacity 160ms var(--ease-out); }
 .background:not(.controls) #pad { opacity: .35; }

@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 /** Creates an element. Children are nodes or text, never markup. */
 function make(tag, properties = {}, ...children) {
@@ -486,7 +487,7 @@ onPress($('erase'), erase, true);
 $('erase').addEventListener('pointerdown', (event) => event.preventDefault());
 
 function renderSystem() {
-  const { status, missing_relay: relay, app, field } = state.system;
+  const { status, missing_relay: relay, field } = state.system;
   root.classList.toggle('controls', !state.foreground && ['ready', 'connecting'].includes(status));
   root.classList.toggle('has-field', Boolean(field));
 
@@ -500,9 +501,66 @@ function renderSystem() {
     unavailable: noRelay ? `The relay at ${relay} does not answer. telka needs it to reach the TV’s remote service. Check that it is running.` : 'The TV’s remote service does not answer. It may be disabled in the TV’s settings, under Apps, or have forgotten telka.',
   }[status] ?? '';
 
-  const title = apps.find((other) => other.package === app)?.title;
-  $('screen-text').textContent = state.foreground ? 'telka is on screen' : `${title ?? 'Another app'} is on screen`;
+  renderScreen();
   if ($('type-sheet').open && !typing && !$('type-note').classList.contains('error')) renderTyping();
+}
+
+// What is on screen
+
+const TELKA = { package: 'telka', title: 'telka' };
+let shownScreen = '';
+let screenTimer;
+
+/** The app in front, or nothing if the TV has not told which one it is. */
+function onScreen() {
+  if (state.foreground) return TELKA;
+  const { app } = state.system;
+  return apps.find((other) => other.package === app)
+    ?? (app && state.media?.package === app ? { package: app, title: state.media.app } : undefined);
+}
+
+function renderScreen() {
+  const app = onScreen();
+  if (app) {
+    clearTimeout(screenTimer);
+    screenTimer = undefined;
+    showScreen(app);
+  } else {
+    // The name often follows a moment later, and two changes in a row would flicker.
+    screenTimer ??= setTimeout(() => {
+      screenTimer = undefined;
+      showScreen(onScreen() ?? { title: 'Another app' });
+    }, 600);
+  }
+}
+
+function showScreen(app) {
+  const key = `${app.package} ${app.title}`;
+  if (key === shownScreen) return;
+  const first = !shownScreen;
+  shownScreen = key;
+
+  let frame;
+  if (app === TELKA) {
+    const mark = icon('telka');
+    mark.classList.add('filled');
+    frame = make('span', { className: 'picture' }, make('span', { className: 'stand-in' }, mark));
+  } else if (app.package) {
+    frame = picture(app);
+  } else {
+    frame = make('span', { className: 'picture' }, make('span', { className: 'stand-in' }, icon('tv')));
+  }
+  const next = make('div', { className: 'on-screen' }, frame, make('div', {}, make('small', {}, 'On screen'), make('p', {}, app.title)));
+
+  const old = $('on-screen').lastElementChild;
+  // One that is already leaving would only be in the way.
+  $('on-screen').replaceChildren(...(old ? [old] : []), next);
+  if (first) return;
+  const away = (y) => ({ opacity: 0, transform: calm.matches ? 'none' : `translateY(${y}px)` });
+  const easing = 'cubic-bezier(0.23, 1, 0.32, 1)';
+  old.ariaHidden = 'true';
+  old.animate([{}, away(-4)], { duration: 120, easing, fill: 'forwards' }).onfinish = () => old.remove();
+  next.animate([away(4), {}], { duration: 200, easing });
 }
 
 // Now playing
@@ -580,7 +638,9 @@ function renderPlaying() {
   root.classList.toggle('is-playing', media ? media.playing : blind && state.sounding);
   $('title').textContent = media ? media.title || media.app : blind && state.sounding ? 'Something is playing' : 'Nothing is playing';
   $('artist').textContent = media ? media.artist : byKey ? 'The buttons go to the app on screen' : blind ? 'Play, pause and skip still work' : 'Start something from Apps';
-  $('source').textContent = media ? media.app : '';
+  // The app on screen is named below already.
+  const here = media && (media.own ? state.foreground : !state.foreground && media.package === state.system.app);
+  $('source').textContent = media && !here ? media.app : '';
 
   document.querySelector('.transport').classList.toggle('has-six', byKey);
   for (const action of ['rewind', 'forward']) document.querySelector(`[data-media=${action}]`).hidden = !byKey;
@@ -626,14 +686,19 @@ let apps = [];
 let shownApps;
 let shownInputs;
 
+/** The icon in its frame, or the first letter of the name if the app has none. */
 function picture(app) {
-  const image = make('img', { alt: '', loading: 'lazy' });
+  const image = make('img', { alt: '' });
+  const frame = make('span', { className: 'picture', ariaHidden: 'true' }, image);
   image.addEventListener('load', () => {
     image.classList.toggle('banner', image.naturalWidth > image.naturalHeight);
     image.classList.add('loaded');
   });
+  image.addEventListener('error', () => {
+    frame.replaceChildren(make('span', { className: 'stand-in' }, [...app.title][0]?.toUpperCase() ?? ''));
+  });
   image.src = `/api/apps/icon?package=${encodeURIComponent(app.package)}`;
-  return image;
+  return frame;
 }
 
 const tiles = new Map();
@@ -642,7 +707,7 @@ function tile(app) {
     const button = make('button', {
       className: 'tile',
       onclick: async () => (await tell('apps/launch', { package: app.package })) && toast(`Opening ${app.title}`),
-    }, make('span', { className: 'picture' }, picture(app)), make('span', {}, app.title));
+    }, picture(app), make('span', {}, app.title));
     tiles.set(app.package, make('li', {}, button));
   }
   return tiles.get(app.package);
@@ -661,6 +726,7 @@ async function loadApps() {
 function renderApps() {
   $('apps').replaceChildren(...apps.filter((app) => !app.hidden).map(tile));
   renderRows();
+  renderScreen();
 }
 
 /** Applies a change at once and lets the TV confirm it. */
@@ -723,8 +789,6 @@ function row(app, index, count) {
   });
   return item;
 }
-
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 function renderRows() {
   if (!$('sheet').open) return;

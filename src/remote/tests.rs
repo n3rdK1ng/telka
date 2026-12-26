@@ -353,6 +353,11 @@ fn other_apps_are_controlled_through_the_system() {
     let refused = post("/api/key", up);
     assert_eq!(refused.status, 409);
     assert!(refused.body.contains("Control other apps"));
+    // Home needs no service.
+    let home = r#"{"key":"home"}"#;
+    assert_eq!(status("/api/key", home), 200);
+    assert_eq!(state()["foreground"], true);
+    lock(&tv.state)["foreground"] = json!(false);
 
     let started = post("/api/system/pair/start", "");
     assert_eq!(started.json()["expires"], 180);
@@ -365,7 +370,7 @@ fn other_apps_are_controlled_through_the_system() {
 
     for (path, body) in [
         ("/api/key", up),
-        ("/api/key", r#"{"key":"home"}"#),
+        ("/api/key", home),
         ("/api/key", r#"{"key":"ok","hold":"start"}"#),
         ("/api/key", r#"{"key":"ok","hold":"end"}"#),
         ("/api/media", r#"{"action":"forward"}"#),
