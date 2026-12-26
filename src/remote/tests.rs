@@ -156,8 +156,13 @@ fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
         state: Arc::clone(&state),
     };
     let dir = tempfile::tempdir().unwrap();
-    let (server, port) = Server::start(
+    let config = config::Remote {
         port,
+        address: Some("http://tv.lan:8080".into()),
+        ..config::Remote::default()
+    };
+    let (server, port) = Server::start(
+        &config,
         dir.path().join("devices.toml"),
         Arc::new(Mutex::new(catalog)),
         Box::new(host),
@@ -213,6 +218,7 @@ impl Fixture {
         assert_eq!(answer.status, 200);
         let cookie = answer.head.split("Set-Cookie: ").nth(1).unwrap();
         assert!(cookie.contains("HttpOnly; SameSite=Strict"));
+        assert!(!cookie.contains("Secure"));
         format!("Cookie: {}\r\n", cookie.split(';').next().unwrap())
     }
 }
@@ -302,10 +308,103 @@ fn other_web_pages_cannot_use_the_cookie() {
     let own = format!("{phone}Origin: http://127.0.0.1:{}\r\n", tv.port);
     assert_eq!(tv.send("POST", "/api/key", &own, key).status, 200);
 
-    let mut stream = tv.connect("GET / HTTP/1.1\r\nHost: evil.com\r\n\r\n");
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    assert!(answer.starts_with("HTTP/1.1 403"));
+    // The page and the API, with a cookie that would be accepted.
+    let status = |request: &str, host: &str| {
+        let mut stream = tv.connect(&format!(
+            "{request} HTTP/1.1\r\nHost: {host}\r\n{phone}\r\n"
+        ));
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer.split(' ').nth(1).unwrap().to_owned()
+    };
+    // The last one is from `address`.
+    for host in ["telka.local", "telka.local:8080", "192.168.0.2", "tv.lan"] {
+        assert_eq!(status("GET /", host), "200", "{host}");
+        assert_eq!(status("GET /api/state", host), "200", "{host}");
+    }
+    for host in ["evil.com", "other.local", "telka.local.evil.com"] {
+        assert_eq!(status("GET /", host), "403", "{host}");
+        assert_eq!(status("GET /api/state", host), "403", "{host}");
+        assert_eq!(status("GET /api/events", host), "403", "{host}");
+    }
+}
+
+/// What a reverse proxy with HTTPS sends for a phone. `tv.lan` is in the fixture's `address`.
+const PROXIED: &str =
+    "Host: tv.lan\r\nX-Forwarded-Proto: https\r\nX-Forwarded-For: 192.168.0.7\r\n";
+
+#[test]
+fn a_phone_pairs_and_works_through_a_reverse_proxy() {
+    let tv = Fixture::new();
+    let send = |request: &str, headers: &str, body: &str| {
+        let mut stream = tv.connect(&format!(
+            "{request} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let status = answer.split(' ').nth(1).unwrap().to_owned();
+        (status, answer)
+    };
+    let page = format!("{PROXIED}Origin: https://tv.lan\r\n");
+    assert_eq!(send("POST /api/pair/start", &page, "").0, "200");
+    let shown = lock(&tv.log).last().unwrap().clone();
+    let code = shown.split(' ').nth(1).unwrap().to_owned();
+    let body = json!({ "code": code }).to_string();
+    let (status, answer) = send("POST /api/pair", &page, &body);
+    assert_eq!(status, "200");
+    let cookie = answer.split("Set-Cookie: ").nth(1).unwrap();
+    let cookie = cookie.lines().next().unwrap();
+    assert!(cookie.ends_with("; Secure"), "{cookie}");
+    let cookie = format!("Cookie: {}\r\n", cookie.split(';').next().unwrap());
+
+    let key = r#"{"key":"up"}"#;
+    let phone = format!("{page}{cookie}");
+    assert_eq!(send("POST /api/key", &phone, key).0, "200");
+    let foreign = format!("{PROXIED}{cookie}Origin: https://evil.com\r\n");
+    assert_eq!(send("POST /api/key", &foreign, key).0, "403");
+
+    let events = tv.connect(&format!(
+        "GET /api/events HTTP/1.1\r\n{PROXIED}{cookie}\r\n"
+    ));
+    let mut lines = BufReader::new(events).lines().map(Result::unwrap);
+    assert_eq!(lines.next().unwrap(), "HTTP/1.1 200 OK");
+    assert!(lines.any(|line| line.starts_with("data: ")));
+}
+
+#[test]
+fn checks_the_name_and_the_origin() {
+    let tv = Fixture::new();
+    let answer = |host: &str, origin: &str| {
+        let mut stream = tv.connect(&format!(
+            "POST /api/pair/start HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n"
+        ));
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    for (host, origin) in [
+        ("tv.lan", "https://tv.lan"),
+        ("tv.lan", "http://tv.lan"),
+        ("telka.local:8080", "http://telka.local:8080"),
+        ("192.168.0.2:8080", "http://192.168.0.2:8080"),
+    ] {
+        let answer = answer(host, origin);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{host} {origin}");
+    }
+    for (host, origin) in [
+        ("tv.lan", "https://evil.com"),
+        ("tv.lan", "https://tv.lan.evil.com"),
+        ("tv.lan", "null"),
+        ("192.168.0.2:8080", "https://tv.lan"),
+        ("evil.com", "https://evil.com"),
+        ("evil.com", "https://tv.lan"),
+    ] {
+        let answer = answer(host, origin);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{host} {origin}");
+    }
+    let refused = answer("evil.com", "https://evil.com");
+    assert!(refused.contains("Open the remote at http://tv.lan:8080 or by the TV's IP address."));
 }
 
 #[test]

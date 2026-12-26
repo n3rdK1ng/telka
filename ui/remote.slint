@@ -10,26 +10,50 @@ component Label inherits Text {
     vertical-alignment: center;
 }
 
+// The source has one pixel per module. Whole multiples of it keep every module equally large.
+component Code inherits Image {
+    in property <length> limit;
+    property <length> module: max(1, floor(root.limit / 1phx / max(1, root.source.width))) * 1phx;
+    width: root.source.width * root.module;
+    height: self.width;
+    image-rendering: pixelated;
+}
+
 // Where to find the remote, until the first phone is paired. In line with the footer.
 export component RemoteHint inherits HorizontalLayout {
     in property <string> address;
-    spacing: 20 * Theme.u;
-    Label { text: "PHONE REMOTE"; }
-    Text {
-        text: root.address;
-        color: Theme.text;
-        font-size: 24 * Theme.u;
-        font-weight: 500;
-        vertical-alignment: center;
+    in property <image> qr;
+    spacing: 28 * Theme.u;
+    VerticalLayout {
+        alignment: end;
+        spacing: 10 * Theme.u;
+        Label {
+            text: "PHONE REMOTE";
+            horizontal-alignment: right;
+        }
+        Text {
+            height: 34 * Theme.u;
+            text: root.address;
+            color: Theme.text;
+            font-size: 24 * Theme.u;
+            font-weight: 500;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+    }
+    if root.qr.width > 0: Code {
+        source: root.qr;
+        limit: 147 * Theme.u;
     }
 }
 
 export component RemoteCode inherits Rectangle {
     in property <string> code;
+    in property <image> qr;
     property <float> shown: 0;
     animate shown { duration: 180ms; easing: Theme.ease-out; }
     init => { shown = 1; }
-    width: 560 * Theme.u;
+    width: (root.qr.width > 0 ? 812 : 560) * Theme.u;
     height: 252 * Theme.u;
 
     Rectangle {
@@ -45,7 +69,9 @@ export component RemoteCode inherits Rectangle {
             text: "CODE FOR YOUR PHONE";
         }
         Rectangle {
+            x: 0;
             y: 96 * Theme.u;
+            width: 560 * Theme.u;
             height: 1 * Theme.u;
             background: Theme.line;
         }
@@ -59,6 +85,19 @@ export component RemoteCode inherits Rectangle {
             font-weight: 600;
             letter-spacing: 8 * Theme.u;
             vertical-alignment: center;
+        }
+        if root.qr.width > 0: Rectangle {
+            x: 560 * Theme.u;
+            width: parent.width - self.x;
+            Rectangle {
+                x: 0;
+                width: 1 * Theme.u;
+                background: Theme.line;
+            }
+            Code {
+                source: root.qr;
+                limit: 206 * Theme.u;
+            }
         }
     }
 }

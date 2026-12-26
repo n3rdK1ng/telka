@@ -82,29 +82,49 @@ impl Request {
         pairs.find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
     }
 
-    /// Whether the client asked for this device by address. A web page that points a name of its
-    /// own at the TV to reach it through the browser is refused this way.
-    pub fn names_an_address(&self) -> bool {
-        let host = self.header("host").unwrap_or_default();
-        let name = host.rsplit_once(':').map_or(host, |(name, port)| {
-            // A bare IPv6 address has colons, but no port.
-            if port.bytes().all(|b| b.is_ascii_digit()) {
-                name
-            } else {
-                host
-            }
-        });
-        name == "localhost"
-            || name.ends_with(".local")
+    /// Whether the client asked for this device by address or by one of the names in `hosts`. A
+    /// web page that points a name of its own at the TV to reach it through the browser is refused
+    /// this way.
+    pub fn names_this_device(&self, hosts: &[String]) -> bool {
+        let name = host_name(self.header("host").unwrap_or_default());
+        name.eq_ignore_ascii_case("localhost")
             || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
+            || (!name.is_empty() && hosts.iter().any(|host| name.eq_ignore_ascii_case(host)))
     }
 
-    /// False for a request that a page from elsewhere makes the browser send.
+    /// Whether the browser is on HTTPS, which only a reverse proxy can add.
+    pub fn is_https(&self) -> bool {
+        self.header("x-forwarded-proto")
+            .is_some_and(|proto| proto.eq_ignore_ascii_case("https"))
+    }
+
+    /// False for a request that a page from elsewhere makes the browser send. The page itself is on
+    /// HTTPS when a reverse proxy adds that.
     pub fn same_origin(&self) -> bool {
         let host = self.header("host").unwrap_or_default();
         self.header("origin")
-            .is_none_or(|origin| origin.strip_prefix("http://") == Some(host))
+            .is_none_or(|origin| without_scheme(origin) == Some(host))
     }
+}
+
+fn without_scheme(url: &str) -> Option<&str> {
+    url.strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+}
+
+/// Removes the port.
+fn host_name(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        // A bare IPv6 address has colons, but no port.
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+
+/// The name in a URL such as `http://telka.local:8080/`.
+pub fn url_host(url: &str) -> Option<&str> {
+    let host = without_scheme(url)?.split('/').next()?;
+    Some(host_name(host)).filter(|name| !name.is_empty())
 }
 
 fn read_some(stream: &mut TcpStream, data: &mut Vec<u8>, deadline: Instant) -> Option<()> {
@@ -215,20 +235,43 @@ mod tests {
     }
 
     #[test]
-    fn only_answers_to_addresses() {
+    fn only_answers_to_addresses_and_configured_names() {
+        let hosts = ["telka.local".to_owned(), "tv.lan".to_owned()];
         for host in [
             "192.168.0.5:8080",
             "192.168.0.5",
             "[fe80::1]:8080",
             "[fe80::1]",
             "localhost:1",
-            "tv.local:8080",
+            "telka.local",
+            "Telka.local:8080",
+            "tv.lan:80",
         ] {
-            assert!(with_host(host).names_an_address(), "{host}");
+            assert!(with_host(host).names_this_device(&hosts), "{host}");
         }
-        for host in ["", "evil.com", "evil.com:8080", "192.168.0.5.evil.com"] {
-            assert!(!with_host(host).names_an_address(), "{host}");
+        for host in [
+            "",
+            ":8080",
+            "evil.com",
+            "evil.com:8080",
+            "192.168.0.5.evil.com",
+            "other.local",
+            "telka.local.evil.com",
+            "x.telka.local",
+            "telka.local@evil.com",
+        ] {
+            assert!(!with_host(host).names_this_device(&hosts), "{host}");
         }
+        assert!(!with_host("telka.local").names_this_device(&[]));
+        assert!(!with_host("").names_this_device(&[String::new()]));
+    }
+
+    #[test]
+    fn finds_the_name_in_an_address() {
+        assert_eq!(url_host("http://telka.local:8080"), Some("telka.local"));
+        assert_eq!(url_host("https://tv.lan/"), Some("tv.lan"));
+        assert_eq!(url_host("tv.lan"), None);
+        assert_eq!(url_host("http://"), None);
     }
 
     #[test]
@@ -241,7 +284,9 @@ mod tests {
         };
         assert!(with_host("10.0.0.2:8080").same_origin());
         assert!(with("http://10.0.0.2:8080").same_origin());
+        assert!(with("https://10.0.0.2:8080").same_origin());
         assert!(!with("http://10.0.0.2").same_origin());
+        assert!(!with("http://telka.local").same_origin());
         assert!(!with("https://evil.com").same_origin());
         assert!(!with("null").same_origin());
     }

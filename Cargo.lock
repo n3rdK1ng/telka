@@ -1499,28 +1499,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "telka"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "jni 0.22.5",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "tempfile",
- "toml",
- "unicode-normalization",
-]
-
-[[package]]
-name = "telka-android"
-version = "0.1.0"
-dependencies = [
- "telka",
-]
-
-[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3323,6 +3301,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4156,6 +4140,29 @@ dependencies = [
  "filetime",
  "libc",
  "xattr",
+]
+
+[[package]]
+name = "telka"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "jni 0.22.5",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "tempfile",
+ "toml",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "telka-android"
+version = "0.1.0"
+dependencies = [
+ "telka",
 ]
 
 [[package]]

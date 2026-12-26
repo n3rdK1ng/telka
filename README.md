@@ -255,6 +255,8 @@ hidden = ["com.example.demo"]   # leaves apps out of "All apps"
 [remote]                        # the phone remote; everything is optional
 enabled = true
 port = 8080
+address = "http://telka.local:8080"   # shown on the TV, also as a QR code; else its IP address
+hosts = ["telka.local"]                # names under which the page may be opened
 youtube_app = "org.smarttube.stable"
 twitch_app = "tv.twitch.android.app"
 input_app = "com.smartdevice.livetv"   # shows inputs, for tiles too; else the TV's own app does
@@ -277,10 +279,18 @@ adb -s $TV shell am force-stop dev.telka
 telka serves a web page to phones on the same network: a D-pad for telka itself, app and HDMI
 input switching, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
 hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
-first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`. Open it
-and type the code that appears on the TV. "Add to Home Screen" makes it look like an app.
+first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`, and a QR
+code of it. Open it and type the code that appears on the TV. "Add to Home Screen" makes it look
+like an app.
 
 ![Pairing](docs/remote-pairing.png)
+
+The page opens by the TV's IP address, by the names in `hosts` (`telka.local` unless you set others)
+and by the one in `address`; any other name is refused. telka does not announce a name itself:
+something in the network has to point it at the TV, or at a reverse proxy. A proxy must have a
+private address and pass on the `Host` header as the browser sent it, port included. If it adds
+HTTPS, `X-Forwarded-Proto: https` makes the cookie `Secure`. Each name is paired on its own, because
+browsers keep cookies per name.
 
 Two permissions can only be granted over adb, once:
 
@@ -295,10 +305,11 @@ Android 10 and older refuse the second one on devices that call themselves low o
 (`adb -s $TV shell getprop ro.config.low_ram` prints `true`).
 
 **Security.** The server answers only private addresses, and only paired phones get past the
-pairing page. A code is valid for two minutes; five wrong ones block pairing for a minute. Pages
-from other origins are refused. The connection is plain HTTP, so anyone able to read the traffic
-in your network could copy a phone's token. The INTERNET permission is used for this server only.
-Clearing telka's data forgets all phones.
+pairing page. Behind a reverse proxy, only the proxy can check who is asking. A code is valid for
+two minutes; five wrong ones block pairing for a minute. Pages from other origins are refused. The
+connection is plain HTTP, so anyone able to read the traffic in your network could copy a phone's
+token. The INTERNET permission is used for this server only. Clearing telka's data forgets all
+phones.
 
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
 is `{"error": "message for the user"}` with a 4xx or 5xx status.

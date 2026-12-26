@@ -38,6 +38,7 @@ export component AppWindow inherits Window {
     // The phone remote. Empty strings show nothing.
     in property <string> remote-code;
     in property <string> remote-address;
+    in property <image> remote-qr;
 
     // A video is open behind the window.
     in property <bool> playing;
@@ -200,12 +201,22 @@ export component AppWindow inherits Window {
         home: root.view == View.home;
         folder: root.view == View.folder;
     }
-    if !root.playing && root.view == View.home && root.remote-address != "" && root.remote-code == "": RemoteHint {
-        width: self.preferred-width;
-        x: root.width - Theme.margin - self.width;
-        y: root.height - Theme.safe-bottom - 34 * Theme.u;
-        height: 34 * Theme.u;
-        address: root.remote-address;
+    if !root.playing && root.view == View.home && root.remote-address != "" && root.remote-code == "": Rectangle {
+        // Covers the rows below, if the home screen has that many.
+        property <length> edge: 14 * Theme.u;
+        width: hint.preferred-width + 2 * self.edge;
+        height: hint.preferred-height + 2 * self.edge;
+        x: root.width - Theme.margin - self.width + self.edge;
+        y: root.height - Theme.safe-bottom - self.height + self.edge;
+        background: Theme.background;
+        hint := RemoteHint {
+            x: parent.edge;
+            y: parent.edge;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            address: root.remote-address;
+            qr: root.remote-qr;
+        }
     }
 
     if root.playing: Playing {
@@ -232,5 +243,6 @@ export component AppWindow inherits Window {
         x: root.width - Theme.margin - self.width;
         y: root.height - Theme.safe-bottom - self.height;
         code: root.remote-code;
+        qr: root.remote-qr;
     }
 }

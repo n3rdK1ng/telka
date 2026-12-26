@@ -6,11 +6,16 @@
 # Left out of "All apps". The phone remote can bring it back.
 hidden = ["com.mstar.netflixobserver"]
 
-# The phone remote. These are the defaults; without `input_app`, telka asks Android which app of
+# The phone remote. Without `input_app`, telka asks Android which app of
 # the TV shows its inputs.
 [remote]
 enabled = true
 port = 8080
+# What the TV shows, also as a QR code, instead of its IP address. A reverse proxy in the same
+# network serves it and forwards to the port above.
+address = "https://telka.example.com"
+# Names under which the page may be opened. IP addresses always work.
+hosts = ["telka.local", "telka.example.com"]
 
 # The first section has large tiles.
 [[section]]

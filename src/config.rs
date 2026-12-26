@@ -44,6 +44,10 @@ pub struct Config {
 pub struct Remote {
     pub enabled: bool,
     pub port: u16,
+    /// What the TV tells phones to open, instead of its own IP address.
+    pub address: Option<String>,
+    /// Names under which the page may be opened. IP addresses always work.
+    pub hosts: Vec<String>,
     /// Packages of the apps for pasted links and for TV inputs. Without them, known ones are used.
     pub youtube_app: Option<String>,
     pub twitch_app: Option<String>,
@@ -55,6 +59,8 @@ impl Default for Remote {
         Self {
             enabled: true,
             port: 8080,
+            address: None,
+            hosts: vec!["telka.local".into()],
             youtube_app: None,
             twitch_app: None,
             input_app: None,
@@ -488,7 +494,12 @@ mod tests {
             ]
         );
         assert_eq!(config.hidden, ["com.mstar.netflixobserver"]);
-        assert_eq!(config.remote, Remote::default());
+        let remote = Remote {
+            address: Some("https://telka.example.com".into()),
+            hosts: vec!["telka.local".into(), "telka.example.com".into()],
+            ..Remote::default()
+        };
+        assert_eq!(config.remote, remote);
     }
 
     #[test]
@@ -518,7 +529,13 @@ mod tests {
         assert_eq!(config.hidden, ["a.b"]);
         assert!(config.remote.enabled);
         assert_eq!(config.remote.port, 9000);
+        assert_eq!(config.remote.hosts, ["telka.local"]);
+        assert_eq!(config.remote.address, None);
         assert_eq!(config.remote.youtube_app.as_deref(), Some("y"));
+        let text = format!("[remote]\naddress = 'http://tv.lan'\nhosts = ['tv.lan']\n{tile}");
+        let remote = parse(&text).unwrap().remote;
+        assert_eq!(remote.address.as_deref(), Some("http://tv.lan"));
+        assert_eq!(remote.hosts, ["tv.lan"]);
     }
 
     #[test]

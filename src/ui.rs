@@ -290,17 +290,20 @@ impl Shell {
     }
 
     /// Shows the pairing code of the phone remote, or hides it when empty.
-    #[cfg(target_os = "android")]
+    #[cfg(any(debug_assertions, target_os = "android"))]
     pub fn show_remote(&self, code: &str, address: Option<&str>) {
         self.window.set_remote_code(code.into());
         self.show_remote_address(address);
     }
 
     /// Shows where a phone finds the remote, or hides it.
-    #[cfg(target_os = "android")]
+    #[cfg(any(debug_assertions, target_os = "android"))]
     pub fn show_remote_address(&self, address: Option<&str>) {
-        self.window
-            .set_remote_address(address.unwrap_or_default().into());
+        let address = address.unwrap_or_default();
+        if self.window.get_remote_address() != address {
+            self.window.set_remote_address(address.into());
+            self.window.set_remote_qr(crate::qr::image(address));
+        }
     }
 
     #[cfg(target_os = "android")]

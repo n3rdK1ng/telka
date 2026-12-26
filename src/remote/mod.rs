@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 pub use android::{address_hint, changed, start};
 
 use crate::catalog::Catalog;
+use crate::config;
 use crate::input::Action;
 use auth::{Auth, CODE_LIFETIME, Refusal, is_local};
 use http::{Request, Response};
@@ -80,6 +81,10 @@ pub struct Server {
     player: Box<dyn PlayerControl>,
     catalog: Arc<Mutex<Catalog>>,
     auth: Mutex<Auth>,
+    /// Names under which the page may be opened.
+    hosts: Vec<String>,
+    /// The answer to requests under any other name.
+    wrong_name: String,
     events: Sender<Event>,
     requests: AtomicUsize,
 }
@@ -87,12 +92,13 @@ pub struct Server {
 impl Server {
     /// Listens on all IPv4 addresses. Returns the server and the port it got.
     pub fn start(
-        port: u16,
+        config: &config::Remote,
         devices_file: PathBuf,
         catalog: Arc<Mutex<Catalog>>,
         host: Box<dyn Host>,
         player: Box<dyn PlayerControl>,
     ) -> Result<(Arc<Self>, u16), String> {
+        let port = config.port;
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
             .map_err(|e| format!("The phone remote cannot use port {port}: {e}"))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -102,6 +108,11 @@ impl Server {
             player,
             catalog,
             auth: Mutex::new(Auth::load(devices_file)),
+            hosts: allowed_hosts(config),
+            wrong_name: match &config.address {
+                Some(address) => format!("Open the remote at {address} or by the TV's IP address."),
+                None => "Open the remote by the TV's IP address.".into(),
+            },
             events,
             requests: AtomicUsize::new(0),
         });
@@ -166,8 +177,8 @@ impl Server {
     }
 
     fn respond(self: &Arc<Self>, request: &Request) -> Response {
-        if !request.names_an_address() {
-            return Response::error(403, "Open the remote by the TV's IP address.");
+        if !request.names_this_device(&self.hosts) {
+            return Response::error(403, &self.wrong_name);
         }
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", path) if !path.starts_with("/api/") => self.page(request),
@@ -182,7 +193,9 @@ impl Server {
 
     /// The answer to a request that must not reach the API.
     fn check(&self, request: &Request) -> Option<Response> {
-        if !request.names_an_address() || (request.method != "GET" && !request.same_origin()) {
+        if !request.names_this_device(&self.hosts)
+            || (request.method != "GET" && !request.same_origin())
+        {
             return Some(Response::error(403, "This request came from another page."));
         }
         let paired = token(request).is_some_and(|token| lock(&self.auth).accepts(token));
@@ -219,7 +232,7 @@ impl Server {
             && let Some(token) = token(request)
             && lock(&self.auth).accepts(token)
         {
-            response = response.with("Set-Cookie", cookie(token, COOKIE_AGE));
+            response = response.with("Set-Cookie", cookie(token, COOKIE_AGE, request));
         }
         response
     }
@@ -267,7 +280,7 @@ impl Server {
                 self.host.show_code(None, paired);
                 // Also for clients that keep no cookies: `Authorization: Bearer <token>`.
                 Response::json(200, &json!({ "token": token }))
-                    .with("Set-Cookie", cookie(&token, COOKIE_AGE))
+                    .with("Set-Cookie", cookie(&token, COOKIE_AGE, request))
             }
             Err(refusal) => {
                 if refusal != Refusal::WrongCode {
@@ -327,7 +340,7 @@ impl Server {
                 };
                 result.map_err(failed)?;
                 self.host.show_code(None, paired);
-                Ok(Response::json(200, &json!({})).with("Set-Cookie", cookie("", 0)))
+                Ok(Response::json(200, &json!({})).with("Set-Cookie", cookie("", 0, request)))
             }
             ("POST", "/api/key") => {
                 let Key { key, repeat } = body(request)?;
@@ -473,7 +486,8 @@ impl Server {
             for mut stream in added {
                 let start = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
-                     Cache-Control: no-store\r\nConnection: close\r\n\r\nretry: 2000\n{message}"
+                     Cache-Control: no-store\r\nX-Accel-Buffering: no\r\n\
+                     Connection: close\r\n\r\nretry: 2000\n{message}"
                 );
                 let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
                 if stream.write_all(start.as_bytes()).is_ok() {
@@ -485,6 +499,13 @@ impl Server {
             }
         }
     }
+}
+
+/// The configured names, and the one in the address that the TV shows.
+fn allowed_hosts(config: &config::Remote) -> Vec<String> {
+    let shown = config.address.as_deref().and_then(http::url_host);
+    let shown = shown.map(str::to_owned);
+    config.hosts.iter().cloned().chain(shown).collect()
 }
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), String> {
@@ -509,8 +530,10 @@ fn token(request: &Request) -> Option<&str> {
     }
 }
 
-fn cookie(token: &str, age: u32) -> String {
-    format!("{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict")
+fn cookie(token: &str, age: u32, request: &Request) -> String {
+    // Without HTTPS, browsers would drop a secure cookie.
+    let secure = if request.is_https() { "; Secure" } else { "" };
+    format!("{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}")
 }
 
 fn action(key: &str) -> Option<Action> {

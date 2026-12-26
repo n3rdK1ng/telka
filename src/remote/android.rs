@@ -83,7 +83,7 @@ pub fn start(
     };
     let devices_file: PathBuf = data_dir.join("devices.toml");
     let (server, port) = Server::start(
-        config.remote.port,
+        &config.remote,
         devices_file,
         catalog,
         Box::new(host),
@@ -103,18 +103,21 @@ pub fn changed() {
 
 /// The hint on the home screen for as long as no phone is paired. The address may be missing at
 /// first, because the network comes up after the launcher.
-pub fn address_hint(port: u16) -> Option<String> {
+pub fn address_hint(config: &config::Remote) -> Option<String> {
     let server = SERVER.get()?;
-    (!server.has_devices()).then(|| address(port)).flatten()
+    (!server.has_devices()).then(|| address(config)).flatten()
 }
 
-fn address(port: u16) -> Option<String> {
+fn address(config: &config::Remote) -> Option<String> {
+    if config.address.is_some() {
+        return config.address.clone();
+    }
     // Connecting a UDP socket sends nothing. It only picks the address that would be used.
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
     let ip = socket.local_addr().ok()?.ip();
     let usable = auth::is_local(ip) && ip != IpAddr::V4(Ipv4Addr::LOCALHOST);
-    usable.then(|| format!("http://{ip}:{port}"))
+    usable.then(|| format!("http://{ip}:{}", config.port))
 }
 
 /// `Remote` calls this on Android's main thread.
@@ -188,11 +191,9 @@ impl Host for AndroidHost {
         if let Err(error) = result {
             eprintln!("telka: {error}");
         }
-        let address = if paired {
-            None
-        } else {
-            address(self.config.port)
-        };
+        // Next to a code it also helps to add another phone.
+        let shown = !paired || !code.is_empty();
+        let address = shown.then(|| address(&self.config)).flatten();
         let _ = slint::invoke_from_event_loop(move || {
             with_shell(|shell| shell.show_remote(&code, address.as_deref()));
         });

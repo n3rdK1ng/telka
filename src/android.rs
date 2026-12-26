@@ -15,7 +15,7 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::brand;
 use crate::catalog::{Catalog, Prefs};
-use crate::config::{Config, Section, Tile};
+use crate::config::{self, Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
 use crate::nav::{Job, Nav, Screen, Snapshot};
@@ -70,7 +70,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
 
     let (mut config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
     config.add_system_tiles();
-    let port = config.remote.port;
+    let remote_config = config.remote.clone();
     let input_app = config.remote.input_app.as_deref();
     let activity = Activity::new(&app, input_app).map_err(|e| e.to_string())?;
 
@@ -84,7 +84,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
                     shell.playback.behind = false;
                 });
                 refresh_apps(&activity);
-                with_shell(|shell| shell.show_remote_hint(port));
+                with_shell(|shell| shell.show_remote_hint(&remote_config));
             }
             // Another app is in front, and Android may kill the process soon.
             PollEvent::Main(MainEvent::Pause) => with_shell(|shell| {
@@ -251,8 +251,8 @@ impl Shell {
         self.load_pictures(activity);
     }
 
-    fn show_remote_hint(&self, port: u16) {
-        self.show_remote_address(remote::address_hint(port).as_deref());
+    fn show_remote_hint(&self, config: &config::Remote) {
+        self.show_remote_address(remote::address_hint(config).as_deref());
     }
 
     fn save(&self, file: &Path) {

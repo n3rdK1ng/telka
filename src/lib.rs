@@ -12,6 +12,9 @@ mod input;
 mod launch;
 mod library;
 mod nav;
+// The demo shows it too.
+#[cfg(any(debug_assertions, target_os = "android"))]
+mod qr;
 #[cfg(any(target_os = "android", test))]
 mod remote;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]

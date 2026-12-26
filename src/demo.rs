@@ -76,7 +76,7 @@ fn gray(picture: Image) -> Image {
 }
 
 /// `right`, `ok` and so on press a key, a number waits that many milliseconds, `notice` shows a
-/// message, `quit` ends, and anything else is the file to save a screenshot to, as PPM.
+/// message, `address` and `code` show what the phone remote does, `quit` ends, and anything else is the file to save a screenshot to, as PPM.
 fn step(mut steps: VecDeque<String>) {
     let Some(word) = steps.pop_front() else {
         return;
@@ -95,6 +95,10 @@ fn step(mut steps: VecDeque<String>) {
                 "PlayStation 5 was not found. Check that it is connected and switched on.",
             );
         }),
+        "address" => with_shell(|shell| shell.show_remote("", Some("http://192.168.0.50:8080"))),
+        "code" => {
+            with_shell(|shell| shell.show_remote("185939", Some("http://192.168.0.50:8080")));
+        }
         "quit" => {
             let _ = slint::quit_event_loop();
         }
