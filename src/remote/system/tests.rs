@@ -13,6 +13,8 @@ const CLIENT_KEY: &str = "abc123010001";
 const SERVER_KEY: &str = "80ff01010001";
 const SECRET: &str = "446b23855b8a6d02baf4f71ecfe20431d460f80a3feb76320c5ed430f41b188f";
 
+const RELAY: &str = "192.168.0.2:6466";
+
 pub const POWER_KEY: &str = "065204081a1003";
 const TV_ON: &str = "05c202020801";
 const TV_ASLEEP: &str = "03c20200";
@@ -34,6 +36,8 @@ pub struct FakeService {
     commands: u16,
     key: Mutex<Vec<u8>>,
     accepts: Mutex<bool>,
+    /// Whether commands need a relay that is not there.
+    lacks_relay: AtomicBool,
     connections: Mutex<Vec<TcpStream>>,
     /// Whether the TV is on. Only the power key and the tests change it.
     pub awake: AtomicBool,
@@ -52,6 +56,7 @@ impl FakeService {
             commands: commands.local_addr().unwrap().port(),
             key: Mutex::new(unhex(SERVER_KEY)),
             accepts: Mutex::new(true),
+            lacks_relay: AtomicBool::new(false),
             connections: Mutex::default(),
             awake: AtomicBool::new(true),
             power_key: AtomicBool::new(false),
@@ -164,6 +169,12 @@ struct PlainLink(TcpStream, Vec<u8>);
 impl Connector for PlainConnector {
     fn connect(&self, port: u16, _: Duration, trust: Trust) -> Result<Arc<dyn Link>, Failure> {
         let key = lock(&self.0.key).clone();
+        if port == COMMAND_PORT && self.0.lacks_relay.load(Relaxed) {
+            return Err(Failure::NoRelay {
+                relay: RELAY.into(),
+                error: "timeout".into(),
+            });
+        }
         let port = match (port, trust) {
             (PAIRING_PORT, Trust::Pairing) => self.0.pairing,
             (COMMAND_PORT, Trust::Pinned(pin)) if pin == key => self.0.commands,
@@ -417,4 +428,45 @@ fn the_power_key_is_pressed_only_if_the_tv_is_not_as_wanted() {
     eventually("the end", || !remote.is_ready());
     assert!(remote.press_power(true, Duration::from_millis(50)).is_err());
     assert_eq!(service.received().len(), 2);
+}
+
+#[test]
+fn only_commands_go_through_the_relay() {
+    let relay = Relay::try_from("pi.lan:7000".to_owned()).unwrap();
+    let own = Some(IpAddr::from([192, 168, 0, 5]));
+    let on_tv = |port| vec![("127.0.0.1".into(), port), ("192.168.0.5".into(), port)];
+    let pinned = Trust::Pinned(&[1]);
+    assert_eq!(targets(COMMAND_PORT, pinned, None, own), on_tv(6466));
+    let through = targets(COMMAND_PORT, pinned, Some(&relay), own);
+    assert_eq!(through, [("pi.lan".into(), 7000)]);
+    for relay in [None, Some(&relay)] {
+        assert_eq!(
+            targets(PAIRING_PORT, Trust::Pairing, relay, own),
+            on_tv(6467)
+        );
+    }
+    let offline = targets(PAIRING_PORT, Trust::Pairing, Some(&relay), None);
+    assert_eq!(offline, [("127.0.0.1".into(), 6467)]);
+}
+
+#[test]
+fn a_missing_relay_is_named_and_not_taken_for_a_missing_service() {
+    let (service, remote, _dir) = paired();
+    assert_eq!(remote.state()["missing_relay"], Value::Null);
+    service.lacks_relay.store(true, Relaxed);
+    service.cut();
+    eventually("the failure", || remote.state()["status"] == "unavailable");
+    assert_eq!(remote.state()["missing_relay"], RELAY);
+    let error = remote
+        .press_power(false, Duration::from_millis(50))
+        .unwrap_err();
+    assert!(error.contains(RELAY), "{error}");
+    // Pairing does not need it.
+    remote.start_pairing().unwrap();
+    remote.cancel_pairing();
+
+    service.lacks_relay.store(false, Relaxed);
+    remote.press(key::UP).unwrap();
+    assert_eq!(remote.state()["status"], "ready");
+    assert_eq!(remote.state()["missing_relay"], Value::Null);
 }

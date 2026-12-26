@@ -1,6 +1,5 @@
 //! TLS through `SecureLink.java`, which also checks the service's key.
 
-use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,19 +9,22 @@ use jni::refs::{Global, LoaderContext};
 use jni::sys::jint;
 use jni::{Env, JavaVM, bind_java_type};
 
-use super::{Connector, Failure, Link, Trust};
+use super::{Connector, Failure, Link, Trust, targets};
+use crate::config::Relay;
 use crate::remote::android::own_address;
 
-const CONNECT_MS: jint = 3000;
+/// Less than [`super::PATIENCE`], so that whoever waits hears what is wrong.
+const CONNECT_MS: jint = 2000;
 
 bind_java_type! {
     SecureLink => "dev.telka.SecureLink",
     constructors {
-        fn new(directory: JString),
+        fn new(directory: JString, relay: JString),
     },
     methods {
         fn open(host: JString, port: jint, connect_ms: jint, silence_ms: jint, pin: jbyte[], pairing: jboolean) -> JString,
         fn refused() -> jboolean,
+        fn reached() -> jboolean,
         fn client_key() -> jbyte[],
         fn server_key() -> jbyte[],
         fn server_public_key() -> jbyte[],
@@ -38,17 +40,23 @@ fn call<T>(f: impl FnOnce(&mut Env) -> jni::errors::Result<T>) -> Result<T, Fail
         .map_err(|e| Failure::Lost(e.to_string()))
 }
 
-/// Finds the service on this TV. Keeps telka's certificate for it in `directory`.
+/// Finds the service on this TV, or through the relay. Keeps telka's certificate for it in
+/// `directory`.
 pub struct AndroidConnector {
     directory: PathBuf,
+    relay: Option<Relay>,
 }
 
 impl AndroidConnector {
     /// Must be called on the thread of `android_main`: others cannot find the app's classes, but
     /// may use what has been looked up here.
-    pub fn new(env: &mut Env, directory: PathBuf) -> jni::errors::Result<Self> {
+    pub fn new(
+        env: &mut Env,
+        directory: PathBuf,
+        relay: Option<Relay>,
+    ) -> jni::errors::Result<Self> {
         SecureLinkAPI::get(env, &LoaderContext::None)?;
-        Ok(Self { directory })
+        Ok(Self { directory, relay })
     }
 }
 
@@ -63,26 +71,30 @@ impl Connector for AndroidConnector {
             Trust::Pairing => (&[][..], true),
             Trust::Pinned(pin) => (pin, false),
         };
-        // The service may listen only on the address in the home network.
-        let hosts = [Some(Ipv4Addr::LOCALHOST.into()), own_address()];
+        let relay = self.relay.as_ref().filter(|_| !pairing);
         let mut failure = Failure::Lost("no address".into());
-        for host in hosts.into_iter().flatten() {
+        for (host, port) in targets(port, trust, relay, own_address()) {
             let link = call(|env| {
                 let directory = JString::new(env, self.directory.to_string_lossy())?;
-                let link = SecureLink::new(env, directory)?;
+                let relay = JString::new(env, relay.map_or("", |relay| &relay.host))?;
+                let link = SecureLink::new(env, directory, relay)?;
                 env.new_global_ref(link)
             })?;
-            let (error, refused) = call(|env| {
-                let host = JString::new(env, host.to_string())?;
+            let (error, refused, reached) = call(|env| {
+                let host = JString::new(env, &host)?;
                 let pin = env.byte_array_from_slice(pin)?;
                 let silence = silence.as_millis() as jint;
                 let error = link
                     .open(env, host, port.into(), CONNECT_MS, silence, pin, pairing)?
                     .try_to_string(env)?;
-                Ok((error, link.refused(env)?))
+                Ok((error, link.refused(env)?, link.reached(env)?))
             })?;
             if error.is_empty() {
                 return Ok(Arc::new(AndroidLink(link)));
+            }
+            if let Some(relay) = relay.filter(|_| !reached) {
+                let relay = relay.to_string();
+                return Err(Failure::NoRelay { relay, error });
             }
             let error = format!("{host}:{port}: {error}");
             if refused {

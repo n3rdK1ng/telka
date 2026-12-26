@@ -16,6 +16,9 @@ port = 8080
 address = "https://telka.example.com"
 # Names under which the page may be opened. IP addresses always work.
 hosts = ["telka.local", "telka.example.com"]
+# The TV's remote service refuses commands that come from the TV itself. This TCP relay on the Pi
+# passes them on to port 6466 of the TV, still encrypted.
+system_relay = "192.168.0.2:6466"
 
 # The first section has large tiles.
 [[section]]

@@ -52,6 +52,55 @@ pub struct Remote {
     pub youtube_app: Option<String>,
     pub twitch_app: Option<String>,
     pub input_app: Option<String>,
+    /// Passes connections on to port 6466 of this TV, whose remote service refuses commands that
+    /// come from the TV itself.
+    pub system_relay: Option<Relay>,
+}
+
+/// Written as `host:port`, or `[address]:port` for IPv6.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub struct Relay {
+    /// A name or an IP address, without brackets.
+    pub host: String,
+    pub port: u16,
+}
+
+impl TryFrom<String> for Relay {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        let parse = || {
+            let (host, port) = text.rsplit_once(':')?;
+            let port = port.parse().ok().filter(|port| *port != 0)?;
+            let host = match host.strip_prefix('[') {
+                Some(rest) => {
+                    let address = rest.strip_suffix(']')?;
+                    address.parse::<std::net::Ipv6Addr>().ok()?;
+                    address
+                }
+                None => host,
+            };
+            let is_name = |c: char| c.is_ascii_alphanumeric() || "-._".contains(c);
+            let fine = !host.is_empty() && (text.starts_with('[') || host.chars().all(is_name));
+            fine.then(|| Self {
+                host: host.into(),
+                port,
+            })
+        };
+        parse().ok_or_else(|| format!("{text:?} is not like \"192.168.0.2:6466\""))
+    }
+}
+
+impl std::fmt::Display for Relay {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
 }
 
 impl Default for Remote {
@@ -64,6 +113,7 @@ impl Default for Remote {
             youtube_app: None,
             twitch_app: None,
             input_app: None,
+            system_relay: None,
         }
     }
 }
@@ -497,6 +547,10 @@ mod tests {
         let remote = Remote {
             address: Some("https://telka.example.com".into()),
             hosts: vec!["telka.local".into(), "telka.example.com".into()],
+            system_relay: Some(Relay {
+                host: "192.168.0.2".into(),
+                port: 6466,
+            }),
             ..Remote::default()
         };
         assert_eq!(config.remote, remote);
@@ -536,6 +590,41 @@ mod tests {
         let remote = parse(&text).unwrap().remote;
         assert_eq!(remote.address.as_deref(), Some("http://tv.lan"));
         assert_eq!(remote.hosts, ["tv.lan"]);
+        assert_eq!(remote.system_relay, None);
+    }
+
+    #[test]
+    fn parses_the_address_of_the_relay() {
+        let relay = |value: &str| {
+            let app = "[[section]]\nname='A'\n[[section.tile]]\nkind='apps'\n";
+            parse(&format!("[remote]\nsystem_relay = '{value}'\n{app}"))
+                .map(|config| config.remote.system_relay.unwrap())
+        };
+        for (value, host) in [
+            ("192.168.0.2:6466", "192.168.0.2"),
+            ("pi.lan:7000", "pi.lan"),
+            ("[fd00::2]:6466", "fd00::2"),
+        ] {
+            let relay = relay(value).unwrap();
+            assert_eq!(relay.host, host);
+            assert_eq!(relay.to_string(), value);
+        }
+        for wrong in [
+            "",
+            "pi.lan",
+            "pi.lan:",
+            ":6466",
+            "pi.lan:0",
+            "pi.lan:70000",
+            "fd00::2:6466",
+            "[pi.lan]:6466",
+            "[fd00::2:6466",
+            "tcp://pi.lan:6466",
+            "pi lan:6466",
+        ] {
+            let error = relay(wrong).unwrap_err();
+            assert!(error.contains("192.168.0.2:6466"), "{wrong}: {error}");
+        }
     }
 
     #[test]

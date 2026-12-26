@@ -41,7 +41,8 @@ import javax.net.ssl.X509ExtendedKeyManager;
 import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
- * A TLS connection to the TV's own remote service, with a client certificate. It only carries
+ * A TLS connection to the TV's own remote service, with a client certificate. It goes there directly
+ * or through a relay in the network, which passes the encrypted bytes on as they are. It only carries
  * bytes; the protocol is in Rust, in src/remote/system/. This part uses the platform's TLS, so that
  * the APK needs none of its own.
  *
@@ -53,14 +54,21 @@ final class SecureLink {
 
     private final X509Certificate certificate;
     private final PrivateKey key;
+    private final String relay;
     private volatile Socket socket;
     private InputStream in;
     private OutputStream out;
     private PublicKey serverKey;
     private volatile boolean refused;
+    private volatile boolean reached;
 
-    /** Loads the identity of this TV's telka from the directory, or creates it. Takes a while then. */
-    SecureLink(String directory) throws GeneralSecurityException, IOException {
+    /**
+     * Loads the identity of this TV's telka from the directory, or creates it. Takes a while then.
+     *
+     * @param relay the only host besides this device that may be contacted, or "" for none
+     */
+    SecureLink(String directory, String relay) throws GeneralSecurityException, IOException {
+        this.relay = relay;
         File keyFile = new File(directory, "system-remote.key");
         File certificateFile = new File(directory, "system-remote.crt");
         synchronized (SecureLink.class) {
@@ -90,12 +98,12 @@ final class SecureLink {
     }
 
     /**
-     * Connects to a service on this device. Returns "" or what went wrong; {@link #refused} tells
-     * whether something did answer.
+     * Connects to the service on this device or behind the relay. Returns "" or what went wrong;
+     * {@link #refused} and {@link #reached} tell more.
      *
      * @param pin the public key that the service must have, from {@link #serverPublicKey} when
      *     pairing. It may only be empty with `pairing`: then any RSA key will do, because the
-     *     pairing secret proves both keys to both sides.
+     *     pairing secret proves both keys to both sides. The relay is never used without a pin.
      */
     String open(String host, int port, int connectMs, int silenceMs, byte[] pin, boolean pairing) {
         if (pin.length == 0 && !pairing) {
@@ -104,10 +112,12 @@ final class SecureLink {
         Socket plain = new Socket();
         try {
             InetAddress address = InetAddress.getByName(host);
-            if (!isThisDevice(address)) {
+            boolean throughRelay = !pairing && !relay.isEmpty() && host.equals(relay);
+            if (!throughRelay && !isThisDevice(address)) {
                 return host + " is not this device";
             }
             plain.connect(new InetSocketAddress(address, port), connectMs);
+            reached = true;
             plain.setTcpNoDelay(true);
             SSLContext context = SSLContext.getInstance("TLS");
             context.init(new KeyManager[] {new Identity()}, new TrustManager[] {new PinnedServer(pin)}, null);
@@ -127,7 +137,7 @@ final class SecureLink {
         }
     }
 
-    /** Only this TV's own service is ever contacted, so what is typed cannot leave the device here. */
+    /** Without a pin nothing vouches for whoever answers, so then it must be on this device. */
     private static boolean isThisDevice(InetAddress address) throws IOException {
         return address.isLoopbackAddress() || NetworkInterface.getByInetAddress(address) != null;
     }
@@ -138,6 +148,11 @@ final class SecureLink {
      */
     boolean refused() {
         return refused;
+    }
+
+    /** Whether the host accepted the connection, whatever came of it. */
+    boolean reached() {
+        return reached;
     }
 
     byte[] clientKey() {

@@ -486,15 +486,18 @@ onPress($('erase'), erase, true);
 $('erase').addEventListener('pointerdown', (event) => event.preventDefault());
 
 function renderSystem() {
-  const { status, app, field } = state.system;
+  const { status, missing_relay: relay, app, field } = state.system;
   root.classList.toggle('controls', !state.foreground && ['ready', 'connecting'].includes(status));
   root.classList.toggle('has-field', Boolean(field));
 
   $('control').hidden = !['unpaired', 'refused', 'unavailable'].includes(status);
+  // Connecting again would not help.
+  const noRelay = status === 'unavailable' && Boolean(relay);
+  $('control-start').hidden = noRelay;
   $('control-text').textContent = {
     unpaired: 'So far the pad moves only telka. Connect it to the TV’s own remote service once.',
     refused: 'The TV and telka no longer trust each other. Connect them again.',
-    unavailable: 'The TV’s remote service does not answer. It may be disabled in the TV’s settings, under Apps, or have forgotten telka.',
+    unavailable: noRelay ? `The relay at ${relay} does not answer. telka needs it to reach the TV’s remote service. Check that it is running.` : 'The TV’s remote service does not answer. It may be disabled in the TV’s settings, under Apps, or have forgotten telka.',
   }[status] ?? '';
 
   const title = apps.find((other) => other.package === app)?.title;

@@ -80,7 +80,7 @@ pub fn start(
         let remote = JavaRemote::new(env, base.as_ref())?;
         Ok((
             env.new_global_ref(remote)?,
-            AndroidConnector::new(env, data_dir.into())?,
+            AndroidConnector::new(env, data_dir.into(), config.remote.system_relay.clone())?,
         ))
     })?;
     let host = AndroidHost {

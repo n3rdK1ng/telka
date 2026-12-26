@@ -265,6 +265,7 @@ hosts = ["telka.local"]                # names under which the page may be opene
 youtube_app = "org.smarttube.stable"
 twitch_app = "tv.twitch.android.app"
 input_app = "com.smartdevice.livetv"   # shows inputs, for tiles too; else the TV's own app does
+system_relay = "192.168.0.2:6466"      # see "Other apps" below; without it telka connects directly
 ```
 
 An app with a tile is on the home screen even if it is in `hidden`, and is not repeated in "All
@@ -313,7 +314,12 @@ needed once, for all phones. From then on:
 telka is connected to the service only while a phone has the page open, and for a minute after. Some TVs offer to use
 the phone's keyboard instead of their own for as long as a remote is connected.
 
-telka talks only to this service on the TV itself, on ports 6467 (pairing) and 6466. It remembers the
+On some TVs the service accepts pairing from the TV itself but refuses every command connection that
+does not come from another device. Then run a plain TCP relay on one, forwarding to port 6466 of the TV,
+and set `system_relay` to its `host:port`. Commands then go only through it. It sees only encrypted
+bytes, and telka still checks the key of the TV behind it. Pairing never leaves the TV.
+
+telka talks only to this service, on ports 6467 (pairing) and 6466 or the relay's. It remembers the
 service's public key when pairing, and connects to no other later. If the service gets a new key, for
 example because its data was cleared, the page asks to connect again.
 

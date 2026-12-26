@@ -1,6 +1,8 @@
 //! Controls whatever app is on screen, which telka itself may not do: Android lets no app press
 //! keys in another. The TV's own "Android TV Remote Service" can. Phones use it over the network;
-//! telka connects to it from the TV itself and passes on what its paired phones send.
+//! telka connects to it from the TV itself and passes on what its paired phones send. Some
+//! services let the TV itself pair but not send commands. Those go through a relay in the network,
+//! which sees only TLS.
 //!
 //! The service wants to be paired once, with a code that it shows on the TV. It then knows telka
 //! by its TLS certificate, and telka knows the service by its key. TLS is behind [`Connector`],
@@ -16,6 +18,7 @@ mod android;
 pub mod tests;
 mod wire;
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
@@ -30,6 +33,7 @@ use wire::{Direction, Frames, PairingAnswer, RemoteEvent, TextField};
 
 use super::{lock, spawn};
 use crate::catalog::save;
+use crate::config::Relay;
 
 const COMMAND_PORT: u16 = 6466;
 const PAIRING_PORT: u16 = 6467;
@@ -82,6 +86,17 @@ pub enum Failure {
     Lost(String),
     /// Something answers, but one side does not trust the other.
     Refused(String),
+    /// The relay in the network cannot be reached, so nothing is known about the service.
+    NoRelay { relay: String, error: String },
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Lost(error) | Self::Refused(error) => f.write_str(error),
+            Self::NoRelay { relay, error } => write!(f, "the relay {relay}: {error}"),
+        }
+    }
 }
 
 /// Which service to talk to.
@@ -108,8 +123,28 @@ pub trait Link: Send + Sync {
     fn server_pin(&self) -> Result<Vec<u8>, Failure>;
 }
 
+/// Where to look for the service's `port`, in this order. Pairing never leaves the TV, because it
+/// trusts whoever answers. Commands go only through the relay, if there is one.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn targets(
+    port: u16,
+    trust: Trust<'_>,
+    relay: Option<&Relay>,
+    own_address: Option<IpAddr>,
+) -> Vec<(String, u16)> {
+    match (trust, relay) {
+        (Trust::Pinned(_), Some(relay)) => vec![(relay.host.clone(), relay.port)],
+        // The service may listen only on the address in the home network.
+        _ => [Some(Ipv4Addr::LOCALHOST.into()), own_address]
+            .into_iter()
+            .flatten()
+            .map(|ip| (ip.to_string(), port))
+            .collect(),
+    }
+}
+
 pub trait Connector: Send + Sync + 'static {
-    /// Connects to a port of this TV, and must fail if the service is not the one to trust.
+    /// Connects to a port of this TV's service, and must fail if the service is not the one to trust.
     /// `read` gives up after `silence`.
     fn connect(
         &self,
@@ -158,6 +193,8 @@ struct Inner {
     /// `None` until paired.
     pin: Option<Vec<u8>>,
     status: Status,
+    /// The relay's address, if the last attempt did not even reach that.
+    missing_relay: Option<String>,
     /// Only once the service has accepted telka.
     link: Option<Arc<dyn Link>>,
     on: Option<bool>,
@@ -224,6 +261,7 @@ impl SystemRemote {
                     None => Status::Unpaired,
                 },
                 pin,
+                missing_relay: None,
                 link: None,
                 on: None,
                 app: String::new(),
@@ -253,7 +291,12 @@ impl SystemRemote {
         };
         // What is in the field stays on the TV: it may be a password.
         let field = (inner.field.counter != 0).then(|| json!({ "label": inner.field.label }));
-        json!({ "status": status, "app": inner.app, "field": field })
+        json!({
+            "status": status,
+            "missing_relay": inner.missing_relay,
+            "app": inner.app,
+            "field": field,
+        })
     }
 
     pub fn is_ready(&self) -> bool {
@@ -319,7 +362,10 @@ impl SystemRemote {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(NO_ANSWER.into());
+                return Err(match &inner.missing_relay {
+                    Some(relay) => no_relay(relay),
+                    None => NO_ANSWER.into(),
+                });
             }
             let woken = self.wake.wait_timeout(inner, left);
             inner = woken.unwrap_or_else(PoisonError::into_inner).0;
@@ -524,7 +570,7 @@ impl SystemRemote {
                 inner.pin.clone().unwrap_or_default()
             };
             let result = self.session(&pin);
-            if let Err(Failure::Lost(error) | Failure::Refused(error)) = &result {
+            if let Err(error) = &result {
                 eprintln!("telka: no connection to the remote service: {error}");
             }
             {
@@ -536,6 +582,10 @@ impl SystemRemote {
                 inner.counter = 0;
                 inner.field = TextField::default();
                 inner.on = None;
+                inner.missing_relay = match &result {
+                    Err(Failure::NoRelay { relay, .. }) => Some(relay.clone()),
+                    _ => None,
+                };
                 let failed_again = !was_ready && delay > FIRST_DELAY;
                 if inner.pin.as_ref() != Some(&pin) {
                     // Paired again meanwhile.
@@ -544,7 +594,9 @@ impl SystemRemote {
                 (inner.status, delay) = match &result {
                     _ if inner.hurry => (Status::Connecting, FIRST_DELAY),
                     Err(Failure::Refused(_)) => (Status::Refused, LONGEST_DELAY),
-                    Err(Failure::Lost(_)) if failed_again => (Status::Unavailable, delay),
+                    Err(Failure::Lost(_) | Failure::NoRelay { .. }) if failed_again => {
+                        (Status::Unavailable, delay)
+                    }
                     _ if was_ready => (Status::Connecting, FIRST_DELAY),
                     _ => (Status::Connecting, delay),
                 };
@@ -616,6 +668,7 @@ impl SystemRemote {
                 if inner.link.is_none() {
                     inner.link = Some(link.clone());
                     inner.status = Status::Ready;
+                    inner.missing_relay = None;
                     self.wake.notify_all();
                 }
             }
@@ -668,6 +721,12 @@ impl Pairing {
 
 const NO_ANSWER: &str = "The TV's remote service does not answer. Check that “Android TV Remote Service” is enabled in the TV's settings, under Apps, or connect telka to it again.";
 
+fn no_relay(relay: &str) -> String {
+    format!(
+        "The relay at {relay} does not answer. telka needs it to reach the TV's remote service. Check that it is running."
+    )
+}
+
 fn explain(failure: &Failure) -> String {
     match failure {
         Failure::Lost(error) => {
@@ -675,6 +734,7 @@ fn explain(failure: &Failure) -> String {
             NO_ANSWER.into()
         }
         Failure::Refused(error) => format!("The TV's remote service refused telka: {error}"),
+        Failure::NoRelay { relay, .. } => no_relay(relay),
     }
 }
 
