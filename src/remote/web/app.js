@@ -546,7 +546,7 @@ function showScreen(app) {
     mark.classList.add('filled');
     frame = make('span', { className: 'picture' }, make('span', { className: 'stand-in' }, mark));
   } else if (app.package) {
-    frame = picture(app);
+    frame = picture(app, 'eager');
   } else {
     frame = make('span', { className: 'picture' }, make('span', { className: 'stand-in' }, icon('tv')));
   }
@@ -687,8 +687,8 @@ let shownApps;
 let shownInputs;
 
 /** The icon in its frame, or the first letter of the name if the app has none. */
-function picture(app) {
-  const image = make('img', { alt: '' });
+function picture(app, loading = 'lazy') {
+  const image = make('img', { alt: '', loading });
   const frame = make('span', { className: 'picture', ariaHidden: 'true' }, image);
   image.addEventListener('load', () => {
     image.classList.toggle('banner', image.naturalWidth > image.naturalHeight);
@@ -764,7 +764,7 @@ function row(app, index, count) {
     item.up = action('chevron', 'Move up');
     item.down = action('chevron', 'Move down', 'down');
     item.pin = action('pin', 'Pin');
-    item.hide = make('button', { className: 'button' });
+    item.hide = action('eye', 'Hide');
     item.home = make('small', {}, 'On the home screen');
     item.append(item.up, item.down, item.pin, item.hide, item.home);
     rows.set(app.package, item);
@@ -779,7 +779,8 @@ function row(app, index, count) {
   item.hide.hidden = app.home;
   item.pin.hidden = app.hidden || app.home;
   item.pin.ariaPressed = String(app.pinned);
-  item.hide.textContent = app.hidden ? 'Show' : 'Hide';
+  item.hide.ariaLabel = `${app.hidden ? 'Show' : 'Hide'} ${app.title}`;
+  item.hide.querySelector('use').setAttribute('href', app.hidden ? '#i-eye-off' : '#i-eye');
   item.up.onclick = () => move(app, -1);
   item.down.onclick = () => move(app, 1);
   item.pin.onclick = () => setPinned(app.pinned ? pinned().filter((name) => name !== app.package) : [...pinned(), app.package]);
@@ -831,6 +832,9 @@ async function loadInputs() {
   // Devices that told the TV their name come first: they are what people look for.
   const ordered = [...inputs.filter((input) => input.parent), ...inputs.filter((input) => !input.parent)];
   $('inputs-section').hidden = ordered.length === 0;
+  // No input is left alone in a row.
+  const sockets = inputs.filter((input) => !input.parent).length;
+  $('inputs').style.setProperty('--columns', { 1: 1, 2: 2, 4: 2 }[sockets] ?? 3);
   $('inputs').replaceChildren(...ordered.map((input) => {
     const label = make('span', {}, input.label);
     if (input.parent) {
