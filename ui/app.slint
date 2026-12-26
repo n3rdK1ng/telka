@@ -1,0 +1,294 @@
+// All sizes are multiples of Theme.u: one pixel at 1080p, scaled with the window.
+global Theme {
+    in-out property <length> u: 1px;
+    out property <length> margin: 96 * u;
+    out property <duration> quick: 140ms;
+    out property <color> background: #14100e;
+    out property <color> surface: #2b2421;
+    out property <color> ember: #ff8b3d;
+    out property <color> text: #f6eee8;
+    out property <color> muted: #b3a59b;
+    out property <color> on-ember: #1c0f06;
+}
+
+export struct RowData {
+    title: string,
+    tiles: [string],
+}
+
+export struct EntryData {
+    name: string,
+    folder: bool,
+}
+
+component Tile inherits Rectangle {
+    in property <string> title;
+    in property <bool> focused;
+    // Resizing two rectangles is much cheaper than a blurred shadow or a scaled layer.
+    property <length> grow: focused ? 14 * Theme.u : 0px;
+    animate grow { duration: Theme.quick; easing: ease-out; }
+
+    Rectangle {
+        x: -2 * root.grow;
+        y: -2 * root.grow;
+        width: parent.width + 4 * root.grow;
+        height: parent.height + 4 * root.grow;
+        border-radius: 46 * Theme.u;
+        background: Theme.ember.with-alpha(28%);
+        visible: root.grow > 0px;
+    }
+
+    Rectangle {
+        x: -root.grow;
+        y: -root.grow;
+        width: parent.width + 2 * root.grow;
+        height: parent.height + 2 * root.grow;
+        border-radius: 28 * Theme.u;
+        background: root.focused ? Theme.ember : Theme.surface;
+        animate background { duration: Theme.quick; }
+    }
+
+    Text {
+        x: 36 * Theme.u;
+        y: 28 * Theme.u;
+        width: parent.width - 72 * Theme.u;
+        height: parent.height - 56 * Theme.u;
+        text: root.title;
+        color: root.focused ? Theme.on-ember : Theme.text;
+        font-size: 46 * Theme.u;
+        font-weight: 600;
+        wrap: word-wrap;
+        overflow: elide;
+        vertical-alignment: bottom;
+    }
+}
+
+component Row inherits Rectangle {
+    in property <RowData> data;
+    in property <int> focused-column;
+    in property <bool> active;
+    property <length> tile-width: 420 * Theme.u;
+    property <length> pitch: tile-width + 48 * Theme.u;
+    property <length> content-width: data.tiles.length * pitch - 48 * Theme.u;
+    // Keeps the focused tile leftmost until the row's end is visible.
+    property <length> scroll: max(0px, min(focused-column * pitch,
+        content-width - (root.width - 2 * Theme.margin)));
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+
+    Text {
+        x: Theme.margin;
+        y: 0px;
+        text: root.data.title;
+        color: root.active ? Theme.text : Theme.muted;
+        font-size: 36 * Theme.u;
+        font-weight: 600;
+    }
+
+    for title[column] in root.data.tiles: Tile {
+        x: Theme.margin + column * root.pitch - root.scroll;
+        y: 74 * Theme.u;
+        width: root.tile-width;
+        height: 240 * Theme.u;
+        title: title;
+        focused: root.active && column == root.focused-column;
+    }
+}
+
+component Home inherits Rectangle {
+    in property <[RowData]> rows;
+    in property <[int]> focused-columns;
+    in property <int> focused-row;
+    property <length> pitch: 400 * Theme.u;
+    // Whole rows only, so that no sliver of the row above stays visible.
+    property <int> last-top-row: ceil((rows.length * pitch - root.height) / pitch);
+    property <length> scroll: max(0, min(focused-row, last-top-row)) * pitch;
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+    clip: true;
+
+    for row[index] in root.rows: Row {
+        x: 0px;
+        y: index * root.pitch - root.scroll;
+        width: root.width;
+        height: root.pitch;
+        data: row;
+        focused-column: root.focused-columns[index];
+        active: index == root.focused-row;
+    }
+}
+
+component EntryRow inherits Rectangle {
+    in property <EntryData> entry;
+    in property <bool> focused;
+    property <color> ink: focused ? Theme.on-ember : entry.folder ? Theme.ember : Theme.muted;
+    border-radius: 20 * Theme.u;
+    background: focused ? Theme.ember : transparent;
+
+    // A folder or a screen, drawn from rectangles so that no icon font is needed.
+    if root.entry.folder: Rectangle {
+        x: 32 * Theme.u;
+        y: (parent.height - 34 * Theme.u) / 2;
+        width: 22 * Theme.u;
+        height: 12 * Theme.u;
+        border-radius: 4 * Theme.u;
+        background: root.ink;
+    }
+    Rectangle {
+        x: 32 * Theme.u;
+        y: (parent.height - 34 * Theme.u) / 2 + 6 * Theme.u;
+        width: 44 * Theme.u;
+        height: 28 * Theme.u;
+        border-radius: 5 * Theme.u;
+        border-width: 4 * Theme.u;
+        border-color: root.ink;
+        background: root.entry.folder ? root.ink : transparent;
+    }
+    Text {
+        x: 104 * Theme.u;
+        width: parent.width - 136 * Theme.u;
+        height: parent.height;
+        text: root.entry.name;
+        color: root.focused ? Theme.on-ember : Theme.text;
+        font-size: 40 * Theme.u;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+component Browser inherits Rectangle {
+    in property <[EntryData]> entries;
+    in property <int> focused-entry;
+    in property <string> status;
+    property <length> pitch: 96 * Theme.u;
+    // Keeps the focused entry in the middle, except near both ends.
+    property <length> scroll: max(0px, min((focused-entry + 0.5) * pitch - root.height / 2,
+        entries.length * pitch - root.height));
+    // Entries further away than this are not instantiated.
+    property <int> reach: 14;
+    animate scroll { duration: Theme.quick; easing: ease-out; }
+    clip: true;
+
+    for entry[index] in root.entries: Rectangle {
+        x: Theme.margin;
+        y: index * root.pitch - root.scroll;
+        width: root.width - 2 * Theme.margin;
+        height: root.pitch;
+        if abs(index - root.focused-entry) <= root.reach: EntryRow {
+            width: 100%;
+            height: 100%;
+            entry: entry;
+            focused: index == root.focused-entry;
+        }
+    }
+
+    Text {
+        x: Theme.margin;
+        width: root.width - 2 * Theme.margin;
+        height: root.height * 0.8;
+        text: root.status;
+        color: Theme.muted;
+        font-size: 44 * Theme.u;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <[RowData]> rows;
+    in property <[int]> focused-columns;
+    in property <int> focused-row;
+
+    in property <bool> browsing;
+    in property <string> folder-title;
+    in property <string> folder-status;
+    in property <[EntryData]> entries;
+    in property <int> focused-entry;
+
+    in property <string> clock;
+    in property <string> notice;
+    in property <bool> busy;
+    in property <string> running;
+
+    callback key(key: string, repeat: bool) -> bool;
+
+    title: "hearth";
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    background: Theme.background;
+    default-font-size: 40 * Theme.u;
+    forward-focus: keys;
+
+    property <length> unit: min(root.width / 1920, root.height / 1080);
+    changed unit => { Theme.u = root.unit; }
+    init => { Theme.u = root.unit; }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key(event.text, event.repeat) ? accept : reject
+        }
+    }
+
+    Text {
+        x: Theme.margin;
+        y: 60 * Theme.u;
+        width: root.width - 2 * Theme.margin - 260 * Theme.u;
+        text: root.browsing ? root.folder-title : "hearth";
+        color: root.browsing ? Theme.text : Theme.ember;
+        font-size: 56 * Theme.u;
+        font-weight: 700;
+        overflow: elide;
+    }
+
+    Text {
+        x: root.width - Theme.margin - self.width;
+        y: 60 * Theme.u;
+        text: root.clock;
+        color: Theme.text;
+        font-size: 56 * Theme.u;
+        font-weight: 600;
+    }
+
+    if !root.browsing: Home {
+        x: 0px;
+        y: 190 * Theme.u;
+        width: root.width;
+        height: root.height - self.y;
+        rows: root.rows;
+        focused-columns: root.focused-columns;
+        focused-row: root.focused-row;
+    }
+
+    if root.browsing: Browser {
+        x: 0px;
+        y: 170 * Theme.u;
+        width: root.width;
+        height: root.height - self.y - 54 * Theme.u;
+        entries: root.entries;
+        focused-entry: root.focused-entry;
+        status: root.folder-status;
+    }
+
+    if root.busy || root.notice != "": Rectangle {
+        background: Theme.background.with-alpha(88%);
+        Text {
+            x: Theme.margin * 2;
+            width: parent.width - 4 * Theme.margin;
+            height: parent.height;
+            text: root.busy ? root.running : root.notice;
+            color: Theme.text;
+            font-size: 52 * Theme.u;
+            font-weight: 600;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if !root.busy: Text {
+            y: parent.height - 130 * Theme.u;
+            width: parent.width;
+            text: "Press OK";
+            color: Theme.muted;
+            font-size: 34 * Theme.u;
+            horizontal-alignment: center;
+        }
+    }
+}
