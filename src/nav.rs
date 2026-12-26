@@ -34,12 +34,18 @@ pub enum Job {
         title: String,
         path: PathBuf,
     },
+    /// An installed Android app.
+    App {
+        title: String,
+        package: String,
+    },
 }
 
 impl Job {
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn title(&self) -> &str {
         match self {
-            Job::Command { title, .. } | Job::Play { title, .. } => title,
+            Job::Command { title, .. } | Job::Play { title, .. } | Job::App { title, .. } => title,
         }
     }
 }
@@ -117,7 +123,7 @@ pub struct Nav {
 }
 
 impl Nav {
-    /// `sections` must be non-empty and hold no empty section, which `Config` guarantees.
+    /// `sections` must hold no empty section, which `Config` guarantees.
     pub fn new(sections: Vec<Section>) -> Self {
         let columns = vec![0; sections.len()];
         Self {
@@ -132,6 +138,30 @@ impl Nav {
 
     pub fn row(&self) -> usize {
         self.row
+    }
+
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// Swaps the rows while running. Every row keeps its focused tile, wherever it moved to.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_sections(&mut self, sections: Vec<Section>) {
+        self.columns = sections
+            .iter()
+            .enumerate()
+            .map(|(row, section)| {
+                let column = self.columns.get(row).copied().unwrap_or(0);
+                let focused = self.sections.get(row).and_then(|old| old.tiles.get(column));
+                section
+                    .tiles
+                    .iter()
+                    .position(|tile| Some(tile) == focused)
+                    .unwrap_or(column.min(section.tiles.len() - 1))
+            })
+            .collect();
+        self.row = self.row.min(sections.len().saturating_sub(1));
+        self.sections = sections;
     }
 
     pub fn columns(&self) -> &[usize] {
@@ -169,7 +199,7 @@ impl Nav {
     }
 
     fn handle_home(&mut self, action: Action) -> Option<Effect> {
-        let last_column = self.sections[self.row].tiles.len() - 1;
+        let last_column = self.sections.get(self.row)?.tiles.len() - 1;
         let column = &mut self.columns[self.row];
         match action {
             Action::Up => self.row = self.row.saturating_sub(1),
@@ -187,6 +217,9 @@ impl Nav {
                         command,
                         args,
                     })),
+                    Tile::App { title, package } => {
+                        Some(Effect::Launch(Job::App { title, package }))
+                    }
                     Tile::Library { title, path } => Some(self.open(title, path)),
                 };
             }
@@ -282,7 +315,7 @@ impl Nav {
     /// Goes back to a saved place. The config may have been edited since, so focus is clamped.
     #[must_use]
     pub fn restore(&mut self, snapshot: Snapshot) -> Option<Effect> {
-        self.row = snapshot.row.min(self.sections.len() - 1);
+        self.row = snapshot.row.min(self.sections.len().saturating_sub(1));
         for ((column, saved), section) in self
             .columns
             .iter_mut()
@@ -534,6 +567,48 @@ mod tests {
         assert_eq!(focus(&nav), 0);
         press(&mut nav, &[Back]);
         assert_eq!(nav.row(), 1);
+    }
+
+    #[test]
+    fn replaced_rows_keep_the_focused_tile() {
+        let mut nav = nav();
+        press(&mut nav, &[Right]);
+        let mut changed = sections();
+        changed[0].tiles.insert(0, command("New"));
+        nav.set_sections(changed);
+        assert_eq!((nav.row(), nav.columns()), (0, &[2, 0][..]));
+
+        // The focused tile is gone, and so is the row below.
+        press(&mut nav, &[Right, Down]);
+        nav.set_sections(vec![sections().remove(0)]);
+        assert_eq!((nav.row(), nav.columns()), (0, &[2][..]));
+    }
+
+    #[test]
+    fn keys_are_harmless_without_any_rows() {
+        let mut nav = Nav::new(vec![]);
+        for action in [Up, Down, Left, Right, Select, Back, Home] {
+            assert_eq!(nav.handle(action), None);
+        }
+        assert_eq!(nav.restore(Snapshot::default()), None);
+        nav.set_sections(sections());
+        assert_eq!((nav.row(), nav.columns()), (0, &[0, 0][..]));
+    }
+
+    #[test]
+    fn selecting_an_app_launches_its_package() {
+        let mut nav = Nav::new(vec![Section {
+            name: "Apps".into(),
+            tiles: vec![Tile::App {
+                title: "VLC".into(),
+                package: "org.videolan.vlc".into(),
+            }],
+        }]);
+        let job = Job::App {
+            title: "VLC".into(),
+            package: "org.videolan.vlc".into(),
+        };
+        assert_eq!(nav.handle(Select), Some(Effect::Launch(job)));
     }
 
     #[test]

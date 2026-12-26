@@ -2,17 +2,20 @@
 //! and copies its state into the window.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
+#[cfg(not(target_os = "android"))]
+use std::{path::PathBuf, sync::Arc};
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::config::{Config, Section};
-use crate::handoff::Handoff;
-use crate::launch::Launcher;
+#[cfg(target_os = "android")]
+use crate::android::{Activity as Runner, Apps};
+use crate::config::Tile;
+use crate::input::Action;
 use crate::library;
 use crate::nav::{Effect, Job, Listing, Nav};
+#[cfg(not(target_os = "android"))]
+use crate::{config::Config, handoff::Handoff, launch::Launcher};
 
 slint::include_modules!();
 
@@ -21,17 +24,21 @@ thread_local! {
     static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
 }
 
-struct Shell {
+pub struct Shell {
     window: AppWindow,
-    nav: Nav,
+    pub nav: Nav,
     runner: Runner,
     /// A program has the screen; keys are ignored until it exits.
     busy: bool,
     shown_listing: Option<u32>,
+    clock: Timer,
+    #[cfg(target_os = "android")]
+    pub apps: Apps,
 }
 
+#[cfg(not(target_os = "android"))]
 #[derive(Clone)]
-enum Runner {
+pub enum Runner {
     /// Start programs from this process and stay open behind them.
     InProcess(Arc<Launcher>),
     /// Leave the program to the supervisor. See `handoff`.
@@ -39,6 +46,7 @@ enum Runner {
 }
 
 /// Whether the UI will render through KMS rather than in a window.
+#[cfg(not(target_os = "android"))]
 pub fn uses_kms() -> bool {
     if !cfg!(all(target_os = "linux", feature = "linuxkms")) {
         return false;
@@ -48,6 +56,7 @@ pub fn uses_kms() -> bool {
 }
 
 /// Shows the UI until it is closed or, given a handoff file, until something is launched.
+#[cfg(not(target_os = "android"))]
 pub fn run(handoff_file: Option<PathBuf>) -> Result<(), String> {
     let backend = if uses_kms() { "linuxkms" } else { "winit" };
     slint::BackendSelector::new()
@@ -56,9 +65,6 @@ pub fn run(handoff_file: Option<PathBuf>) -> Result<(), String> {
         .map_err(|e| format!("cannot use the {backend} backend: {e}"))?;
 
     let (config, config_error) = Config::load();
-    let window = AppWindow::new().map_err(|e| e.to_string())?;
-    window.set_rows(rows_model(&config.sections));
-
     let mut nav = Nav::new(config.sections);
     if let Some(error) = config_error {
         nav.show_notice(error);
@@ -71,13 +77,7 @@ pub fn run(handoff_file: Option<PathBuf>) -> Result<(), String> {
                 .map_err(|e| format!("cannot create a runtime directory: {e}"))?,
         )),
     };
-    let mut shell = Shell {
-        window: window.clone_strong(),
-        nav,
-        runner,
-        busy: false,
-        shown_listing: None,
-    };
+    let mut shell = Shell::new(nav, runner)?;
     if let Some(Handoff {
         notice, snapshot, ..
     }) = resumed
@@ -88,38 +88,39 @@ pub fn run(handoff_file: Option<PathBuf>) -> Result<(), String> {
         }
         shell.apply(effect);
     }
+    show(shell)
+}
+
+/// Runs the event loop until the window closes.
+pub fn show(mut shell: Shell) -> Result<(), String> {
     shell.render();
+    shell.start_clock();
+    let window = shell.window.clone_strong();
     SHELL.set(Some(shell));
 
     window.on_key(|key, repeat| {
         let Some(action) = crate::input::action_for(&key, repeat) else {
             return false;
         };
-        with_shell(|shell| {
-            if !shell.busy {
-                let effect = shell.nav.handle(action);
-                shell.apply(effect);
-            }
-        });
+        press(action);
         true
     });
-
-    window.set_clock(clock_text());
-    let clock = Timer::default();
-    let weak = window.as_weak();
-    clock.start(TimerMode::Repeated, Duration::from_secs(1), move || {
-        if let Some(window) = weak.upgrade() {
-            window.set_clock(clock_text());
-        }
-    });
-
     let result = window.run().map_err(|e| e.to_string());
     SHELL.set(None);
     result
 }
 
+pub fn press(action: Action) {
+    with_shell(|shell| {
+        if !shell.busy {
+            let effect = shell.nav.handle(action);
+            shell.apply(effect);
+        }
+    });
+}
+
 /// Runs `f` on the shell, then updates the window.
-fn with_shell(f: impl FnOnce(&mut Shell)) {
+pub fn with_shell(f: impl FnOnce(&mut Shell)) {
     SHELL.with_borrow_mut(|shell| {
         if let Some(shell) = shell {
             f(shell);
@@ -129,7 +130,7 @@ fn with_shell(f: impl FnOnce(&mut Shell)) {
 }
 
 /// Runs `work` on its own thread and hands the result to `done` on the UI thread.
-fn in_background<T: Send + 'static>(
+pub fn in_background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     done: impl FnOnce(&mut Shell, T) + Send + 'static,
 ) {
@@ -141,13 +142,90 @@ fn in_background<T: Send + 'static>(
 }
 
 impl Shell {
-    fn apply(&mut self, effect: Option<Effect>) {
+    pub fn new(nav: Nav, runner: Runner) -> Result<Self, String> {
+        let shell = Self {
+            window: AppWindow::new().map_err(|e| e.to_string())?,
+            nav,
+            runner,
+            busy: false,
+            shown_listing: None,
+            clock: Timer::default(),
+            #[cfg(target_os = "android")]
+            apps: Apps::default(),
+        };
+        shell.show_rows();
+        Ok(shell)
+    }
+
+    /// Copies the rows into the window, after they changed.
+    pub fn show_rows(&self) {
+        let rows = self.nav.sections().iter().map(|section| {
+            let tiles = section.tiles.iter().map(|tile| self.tile_data(tile));
+            RowData {
+                title: section.name.as_str().into(),
+                tiles: ModelRc::new(tiles.collect::<VecModel<_>>()),
+            }
+        });
+        self.window
+            .set_rows(ModelRc::new(rows.collect::<VecModel<_>>()));
+    }
+
+    fn tile_data(&self, tile: &Tile) -> TileData {
+        TileData {
+            title: tile.title().into(),
+            #[cfg(target_os = "android")]
+            picture: self.apps.picture(tile),
+            #[cfg(not(target_os = "android"))]
+            picture: slint::Image::default(),
+        }
+    }
+
+    /// Updates the tiles for which `changed` is true and leaves the others on screen alone.
+    #[cfg(target_os = "android")]
+    pub fn show_pictures(&self, changed: impl Fn(&Tile) -> bool) {
+        for (section, row) in self
+            .nav
+            .sections()
+            .iter()
+            .zip(self.window.get_rows().iter())
+        {
+            for (column, tile) in section.tiles.iter().enumerate() {
+                if changed(tile) {
+                    row.tiles.set_row_data(column, self.tile_data(tile));
+                }
+            }
+        }
+    }
+
+    pub fn start_clock(&self) {
+        self.window.set_clock(clock_text());
+        let weak = self.window.as_weak();
+        self.clock
+            .start(TimerMode::Repeated, Duration::from_secs(1), move || {
+                if let Some(window) = weak.upgrade() {
+                    window.set_clock(clock_text());
+                }
+            });
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn stop_clock(&self) {
+        self.clock.stop();
+    }
+
+    pub fn apply(&mut self, effect: Option<Effect>) {
         match effect {
             None => {}
             Some(Effect::Scan(dir)) => {
                 let scanned = dir.clone();
+                #[cfg(target_os = "android")]
+                let activity = self.runner.clone();
                 in_background(
-                    move || library::scan(&scanned),
+                    move || {
+                        #[cfg(target_os = "android")]
+                        activity.require_storage()?;
+                        library::scan(&scanned)
+                    },
                     move |shell, result| shell.nav.listing_ready(&dir, result),
                 );
             }
@@ -155,6 +233,17 @@ impl Shell {
         }
     }
 
+    /// The other app covers hearth and Android brings it back, so there is nothing to wait for.
+    #[cfg(target_os = "android")]
+    fn launch(&mut self, job: Job) {
+        let activity = self.runner.clone();
+        in_background(
+            move || activity.run(&job),
+            |shell, result| shell.finished(result),
+        );
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn launch(&mut self, job: Job) {
         self.busy = true;
         self.window.set_running(job.title().into());
@@ -231,20 +320,6 @@ impl Shell {
             .collect();
         window.set_entries(ModelRc::new(VecModel::from(entries)));
     }
-}
-
-fn rows_model(sections: &[Section]) -> ModelRc<RowData> {
-    let rows = sections.iter().map(|section| {
-        let titles = section
-            .tiles
-            .iter()
-            .map(|tile| SharedString::from(tile.title()));
-        RowData {
-            title: section.name.as_str().into(),
-            tiles: ModelRc::new(titles.collect::<VecModel<_>>()),
-        }
-    });
-    ModelRc::new(rows.collect::<VecModel<_>>())
 }
 
 fn clock_text() -> SharedString {

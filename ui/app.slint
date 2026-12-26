@@ -11,9 +11,15 @@ global Theme {
     out property <color> on-ember: #1c0f06;
 }
 
+export struct TileData {
+    title: string,
+    // Empty, a square icon, or a wider banner that fills the tile and already names it.
+    picture: image,
+}
+
 export struct RowData {
     title: string,
-    tiles: [string],
+    tiles: [TileData],
 }
 
 export struct EntryData {
@@ -23,7 +29,9 @@ export struct EntryData {
 
 component Tile inherits Rectangle {
     in property <string> title;
+    in property <image> picture;
     in property <bool> focused;
+    property <bool> has-banner: picture.width > picture.height;
     // Resizing two rectangles is much cheaper than a blurred shadow or a scaled layer.
     property <length> grow: focused ? 14 * Theme.u : 0px;
     animate grow { duration: Theme.quick; easing: ease-out; }
@@ -48,7 +56,15 @@ component Tile inherits Rectangle {
         animate background { duration: Theme.quick; }
     }
 
-    Text {
+    if root.picture.width > 0: Image {
+        x: root.has-banner ? 0px : 36 * Theme.u;
+        y: root.has-banner ? 0px : 28 * Theme.u;
+        width: root.has-banner ? root.width : 96 * Theme.u;
+        height: root.has-banner ? root.height : 96 * Theme.u;
+        source: root.picture;
+    }
+
+    if !root.has-banner: Text {
         x: 36 * Theme.u;
         y: 28 * Theme.u;
         width: parent.width - 72 * Theme.u;
@@ -84,12 +100,13 @@ component Row inherits Rectangle {
         font-weight: 600;
     }
 
-    for title[column] in root.data.tiles: Tile {
+    for tile[column] in root.data.tiles: Tile {
         x: Theme.margin + column * root.pitch - root.scroll;
         y: 74 * Theme.u;
         width: root.tile-width;
         height: 240 * Theme.u;
-        title: title;
+        title: tile.title;
+        picture: tile.picture;
         focused: root.active && column == root.focused-column;
     }
 }

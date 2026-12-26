@@ -1,20 +1,26 @@
 //! Loading and validating the TOML configuration.
 
+#[cfg(not(target_os = "android"))]
 use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-/// The example shipped in the repo doubles as the built-in default.
-const DEFAULT_CONFIG: &str = include_str!("../config.example.toml");
+/// The example shipped in the repo doubles as the built-in default. On Android the list of
+/// installed apps, which is always there, is enough.
+const DEFAULT_CONFIG: &str = if cfg!(target_os = "android") {
+    ""
+} else {
+    include_str!("../config.example.toml")
+};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
     pub player: Player,
-    #[serde(rename = "section")]
+    #[serde(rename = "section", default)]
     pub sections: Vec<Section>,
 }
 
@@ -42,7 +48,7 @@ pub struct Section {
     pub tiles: Vec<Tile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Tile {
     Command {
@@ -55,12 +61,19 @@ pub enum Tile {
         title: String,
         path: PathBuf,
     },
+    /// An installed Android app.
+    App {
+        title: String,
+        package: String,
+    },
 }
 
 impl Tile {
     pub fn title(&self) -> &str {
         match self {
-            Tile::Command { title, .. } | Tile::Library { title, .. } => title,
+            Tile::Command { title, .. } | Tile::Library { title, .. } | Tile::App { title, .. } => {
+                title
+            }
         }
     }
 }
@@ -70,7 +83,7 @@ impl Config {
         let mut config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
         // An empty row could never take focus.
         config.sections.retain(|section| !section.tiles.is_empty());
-        if config.sections.is_empty() {
+        if config.sections.is_empty() && !cfg!(target_os = "android") {
             return Err("no tiles are configured".into());
         }
         for tile in config.sections.iter_mut().flat_map(|s| &mut s.tiles) {
@@ -87,6 +100,7 @@ impl Config {
 
     /// Loads the user's config. A broken file yields the default and a message to show,
     /// because a TV has no terminal on which to read an error.
+    #[cfg(not(target_os = "android"))]
     pub fn load() -> (Self, Option<String>) {
         let home = std::env::home_dir();
         let Some(path) = config_path(std::env::var_os("XDG_CONFIG_HOME"), home.as_deref()) else {
@@ -95,7 +109,7 @@ impl Config {
         Self::load_from(&path, home.as_deref())
     }
 
-    fn load_from(path: &Path, home: Option<&Path>) -> (Self, Option<String>) {
+    pub fn load_from(path: &Path, home: Option<&Path>) -> (Self, Option<String>) {
         let error = match std::fs::read_to_string(path) {
             Ok(text) => match Self::parse(&text, home) {
                 Ok(config) => return (config, None),
@@ -110,6 +124,7 @@ impl Config {
 }
 
 /// The XDG spec says relative and empty values must be ignored.
+#[cfg(not(target_os = "android"))]
 fn config_path(xdg_config_home: Option<OsString>, home: Option<&Path>) -> Option<PathBuf> {
     xdg_config_home
         .map(PathBuf::from)
@@ -197,6 +212,17 @@ mod tests {
         assert!(with("kind='library'\ntitle='T'\npath='/t'\n").is_ok());
         assert!(with("kind='library'\ntitle='T'\npath='/t'\nptah='/x'\n").is_err());
         assert!(with("kind='game'\ntitle='T'\n").is_err());
+    }
+
+    #[test]
+    fn parses_app_tiles() {
+        let text =
+            "[[section]]\nname='A'\n[[section.tile]]\nkind='app'\ntitle='T'\npackage='org.t'\n";
+        let tile = Tile::App {
+            title: "T".into(),
+            package: "org.t".into(),
+        };
+        assert_eq!(parse(text).unwrap().sections[0].tiles, [tile]);
     }
 
     #[test]

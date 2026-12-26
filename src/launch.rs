@@ -32,7 +32,9 @@ impl Launcher {
 
     /// Blocks until the program exits. Returns a message for the user if something went wrong.
     pub fn run(&self, job: &Job) -> Result<(), String> {
-        let (program, args) = command_line(job, &self.player, self.runtime_dir.path());
+        let Some((program, args)) = command_line(job, &self.player, self.runtime_dir.path()) else {
+            return Err("App tiles only work on Android.".into());
+        };
         let status = Command::new(program)
             .args(args)
             .status()
@@ -48,9 +50,17 @@ impl Launcher {
     }
 }
 
-fn command_line<'a>(job: &'a Job, player: &'a Player, dir: &Path) -> (&'a str, Vec<OsString>) {
+/// `None` for a job that is not a program.
+fn command_line<'a>(
+    job: &'a Job,
+    player: &'a Player,
+    dir: &Path,
+) -> Option<(&'a str, Vec<OsString>)> {
     match job {
-        Job::Command { command, args, .. } => (command, args.iter().map(Into::into).collect()),
+        Job::App { .. } => None,
+        Job::Command { command, args, .. } => {
+            Some((command, args.iter().map(Into::into).collect()))
+        }
         Job::Play { path, .. } => {
             let option = |name: &str, file: &str| {
                 let mut arg = OsString::from(name);
@@ -65,7 +75,7 @@ fn command_line<'a>(job: &'a Job, player: &'a Player, dir: &Path) -> (&'a str, V
             args.extend(player.args.iter().map(OsString::from));
             // A file name may start with a dash.
             args.extend(["--".into(), path.into()]);
-            (&player.command, args)
+            Some((&player.command, args))
         }
     }
 }
@@ -92,7 +102,7 @@ mod tests {
             title: "x".into(),
             path: "/films/-x.mkv".into(),
         };
-        let (program, args) = command_line(&job, &player, Path::new("/run/hearth"));
+        let (program, args) = command_line(&job, &player, Path::new("/run/hearth")).unwrap();
         assert_eq!(program, "mpv");
         assert_eq!(
             args,
