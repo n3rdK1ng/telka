@@ -1,3 +1,5 @@
+import { RemoteCode, RemoteHint } from "remote.slint";
+
 // All sizes are multiples of Theme.u: one pixel at 1080p, scaled with the window.
 global Theme {
     in-out property <length> u: 1px;
@@ -226,6 +228,10 @@ export component AppWindow inherits Window {
     in property <bool> busy;
     in property <string> running;
 
+    // The phone remote. Empty strings show nothing.
+    in property <string> remote-code;
+    in property <string> remote-address;
+
     callback key(key: string, repeat: bool) -> bool;
 
     title: "hearth";
@@ -307,5 +313,25 @@ export component AppWindow inherits Window {
             font-size: 34 * Theme.u;
             horizontal-alignment: center;
         }
+    }
+
+    if root.remote-address != "" && root.remote-code == "" && !root.browsing: RemoteHint {
+        x: root.width - Theme.margin - 260 * Theme.u - self.width;
+        y: 60 * Theme.u;
+        height: 72 * Theme.u;
+        u: Theme.u;
+        address: root.remote-address;
+        text-color: Theme.muted;
+    }
+
+    if root.remote-code != "": RemoteCode {
+        x: root.width - Theme.margin - self.width;
+        y: root.height - Theme.margin - self.height;
+        u: Theme.u;
+        code: root.remote-code;
+        surface: Theme.surface;
+        text-color: Theme.text;
+        muted: Theme.muted;
+        accent: Theme.ember;
     }
 }

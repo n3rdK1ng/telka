@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use jni::objects::{JByteArray, JString};
 use jni::refs::Global;
@@ -13,10 +13,12 @@ use slint::android::AndroidApp;
 use slint::android::android_activity::{MainEvent, PollEvent};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
+use crate::catalog::{Catalog, Prefs};
 use crate::config::{Config, Section, Tile};
 use crate::input::Action;
 use crate::library;
 use crate::nav::{Job, Nav, Snapshot};
+use crate::remote::{self, lock, player};
 use crate::ui::{self, Shell, in_background, with_shell};
 
 /// The size in which apps supply banners for 1080p. Larger ones would only cost memory.
@@ -27,7 +29,7 @@ const ICON: u32 = 96;
 const HOME: &str = "/storage/emulated/0";
 
 bind_java_type! {
-    HearthActivity => "dev.hearth.HearthActivity",
+    pub HearthActivity => "dev.hearth.HearthActivity",
     methods {
         fn apps() -> JString,
         fn launch(package: JString) -> JString,
@@ -48,14 +50,15 @@ fn android_main(app: AndroidApp) {
 
 fn run(app: AndroidApp) -> Result<(), String> {
     let activity = Activity::new(&app).map_err(|e| e.to_string())?;
-    let state_file = app
-        .internal_data_path()
-        .ok_or("no data directory")?
-        .join("state.toml");
+    let data_dir = app.internal_data_path().ok_or("no data directory")?;
+    let state_file = data_dir.join("state.toml");
     let config_file = app
         .external_data_path()
         .unwrap_or_default()
         .join("config.toml");
+
+    let (config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
+    let port = config.remote.port;
 
     let listener = {
         let activity = activity.clone();
@@ -64,6 +67,7 @@ fn run(app: AndroidApp) -> Result<(), String> {
             PollEvent::Main(MainEvent::Resume { .. }) => {
                 with_shell(|shell| shell.start_clock());
                 refresh_apps(&activity);
+                with_shell(|shell| shell.show_remote_hint(port));
             }
             // Another app is in front, and Android may kill the process soon.
             PollEvent::Main(MainEvent::Pause) => with_shell(|shell| shell.save(&state_file)),
@@ -73,19 +77,24 @@ fn run(app: AndroidApp) -> Result<(), String> {
     };
     slint::android::init_with_event_listener(app, listener).map_err(|e| e.to_string())?;
 
-    let (config, config_error) = Config::load_from(&config_file, Some(Path::new(HOME)));
     let state = State::load(&state_file);
     // The apps of last time are shown at once; `refresh_apps` corrects them.
+    let prefs = Prefs::load(&data_dir.join("apps.toml"));
+    let catalog = Catalog::new(state.apps, config.hidden.clone(), prefs);
+    let catalog = Arc::new(Mutex::new(catalog));
+    // A video player of hearth's own takes the place of `Unavailable`.
+    let player = Box::new(player::Unavailable);
+    let remote_error = remote::start(&activity, &config, &data_dir, catalog.clone(), player).err();
     let apps = Apps {
         configured: config.sections,
-        installed: state.apps,
+        catalog,
         ..Apps::default()
     };
     let mut shell = Shell::new(Nav::new(apps.sections()), activity)?;
     shell.apps = apps;
     let effect = shell.nav.restore(state.snapshot);
     shell.apply(effect);
-    if let Some(error) = config_error {
+    if let Some(error) = config_error.or(remote_error) {
         shell.nav.show_notice(error);
     }
     ui::show(shell)
@@ -115,7 +124,8 @@ impl State {
 #[derive(Default)]
 pub struct Apps {
     configured: Vec<Section>,
-    installed: Vec<Tile>,
+    /// Shared with the phone remote.
+    catalog: Arc<Mutex<Catalog>>,
     /// By package.
     pictures: HashMap<String, Image>,
     /// Packages whose picture was asked for, so that each is drawn once.
@@ -123,13 +133,14 @@ pub struct Apps {
 }
 
 impl Apps {
-    /// The configured rows, then the installed apps.
+    /// The configured rows, then the installed apps that are not hidden.
     fn sections(&self) -> Vec<Section> {
         let mut sections = self.configured.clone();
-        if !self.installed.is_empty() {
+        let tiles = lock(&self.catalog).tiles();
+        if !tiles.is_empty() {
             sections.push(Section {
                 name: "Apps".into(),
-                tiles: self.installed.clone(),
+                tiles,
             });
         }
         sections
@@ -150,12 +161,18 @@ fn refresh_apps(activity: &Activity) {
         move || lister.apps(),
         move |shell, apps| match apps {
             Ok(apps) => {
-                if apps != shell.apps.installed {
-                    shell.apps.installed = apps;
-                    shell.nav.set_sections(shell.apps.sections());
-                    shell.show_rows();
+                let mut catalog = lock(&shell.apps.catalog);
+                let changed = apps != catalog.installed();
+                if changed {
+                    catalog.set_installed(apps);
                 }
-                shell.load_pictures(activity);
+                drop(catalog);
+                if changed {
+                    remote::changed();
+                    shell.show_apps(activity);
+                } else {
+                    shell.load_pictures(activity);
+                }
             }
             Err(error) => shell
                 .nav
@@ -165,10 +182,21 @@ fn refresh_apps(activity: &Activity) {
 }
 
 impl Shell {
+    /// Rebuilds the rows after the catalog changed.
+    pub fn show_apps(&mut self, activity: Activity) {
+        self.nav.set_sections(self.apps.sections());
+        self.show_rows();
+        self.load_pictures(activity);
+    }
+
+    fn show_remote_hint(&self, port: u16) {
+        self.show_remote_address(remote::address_hint(port).as_deref());
+    }
+
     fn save(&self, file: &Path) {
         let state = State {
             snapshot: self.nav.snapshot(),
-            apps: self.apps.installed.clone(),
+            apps: lock(&self.apps.catalog).installed().to_vec(),
         };
         let result = toml::to_string(&state)
             .map_err(|e| e.to_string())
@@ -233,7 +261,7 @@ impl Activity {
         })
     }
 
-    fn call<T>(
+    pub fn call<T>(
         &self,
         f: impl FnOnce(&mut Env, &HearthActivity) -> jni::errors::Result<T>,
     ) -> Result<T, String> {

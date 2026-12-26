@@ -1,0 +1,382 @@
+use std::io::{BufRead, BufReader, Read};
+use std::sync::atomic::AtomicBool;
+
+use super::player::{PlayerState, Track, TrackKind, Unavailable};
+use super::*;
+use crate::catalog::Prefs;
+use crate::config::Tile;
+
+/// Stands in for the TV, and records what it was told.
+struct FakeTv {
+    log: Arc<Mutex<Vec<String>>>,
+    state: Arc<Mutex<Value>>,
+}
+
+impl FakeTv {
+    fn log(&self, entry: String) {
+        lock(&self.log).push(entry);
+    }
+}
+
+impl Host for FakeTv {
+    fn press(&self, action: Action) -> Result<(), String> {
+        self.log(format!("press {action:?}"));
+        Ok(())
+    }
+    fn show_code(&self, code: Option<&str>, paired: bool) {
+        self.log(format!("code {} {paired}", code.unwrap_or("-")));
+    }
+    fn catalog_changed(&self) -> Result<(), String> {
+        self.log("catalog".into());
+        Ok(())
+    }
+    fn icon(&self, _: &str) -> Option<Vec<u8>> {
+        Some(include_bytes!("web/icon-180.png").to_vec())
+    }
+    fn launch(&self, package: &str) -> Result<(), String> {
+        self.log(format!("launch {package}"));
+        Ok(())
+    }
+    fn front(&self) -> Result<(), String> {
+        lock(&self.state)["foreground"] = json!(true);
+        Ok(())
+    }
+    fn open(&self, link: &Link) -> Result<(), String> {
+        self.log(format!("open {}", link.urls[0]));
+        Ok(())
+    }
+    fn inputs(&self) -> Result<Value, String> {
+        Ok(json!([
+            {"id": "HW5", "label": "HDMI 1", "hdmi": true, "state": "connected"},
+            {"id": "HW6", "label": "HDMI 2", "hdmi": true, "state": "disconnected"},
+            {"id": "HW7", "label": "HDMI 3", "hdmi": true, "state": "disconnected"},
+            {"id": "HDMI100004", "label": "PlayStation 5", "hdmi": true, "parent": "HW5", "state": "standby"},
+        ]))
+    }
+    fn switch_input(&self, id: &str) -> Result<(), String> {
+        self.log(format!("input {id}"));
+        Err("The TV no longer has this input.".into())
+    }
+    fn state(&self) -> Result<Value, String> {
+        Ok(lock(&self.state).clone())
+    }
+    fn now(&self) -> i64 {
+        0
+    }
+    fn art(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn control_media(&self, action: &str, position: i64) -> Result<(), String> {
+        self.log(format!("media {action} {position}"));
+        let mut state = lock(&self.state);
+        if action == "toggle" {
+            let playing = state["media"]["playing"] == json!(true);
+            state["media"]["playing"] = json!(!playing);
+            state["media"]["speed"] = json!(u8::from(!playing));
+        }
+        Ok(())
+    }
+    fn change_volume(&self, action: &str) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        let level = state["volume"]["level"].as_i64().unwrap_or_default();
+        match action {
+            "up" => state["volume"]["level"] = json!(level + 1),
+            "down" => state["volume"]["level"] = json!(level - 1),
+            _ => {
+                let muted = state["volume"]["muted"] == json!(true);
+                state["volume"]["muted"] = json!(!muted);
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Fixture {
+    server: Arc<Server>,
+    port: u16,
+    log: Arc<Mutex<Vec<String>>>,
+    state: Arc<Mutex<Value>>,
+    _dir: tempfile::TempDir,
+}
+
+struct Answer {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
+}
+
+fn sample_state() -> Value {
+    json!({
+        "foreground": true, "mayStart": true, "mediaAccess": true, "lowRam": false,
+        "sounding": true, "inputs": 0,
+        "volume": {"level": 7, "max": 15, "muted": false, "fixed": false},
+        "media": {
+            "package": "spotify", "app": "Spotify", "title": "Weird Fishes / Arpeggi",
+            "artist": "Radiohead", "duration": 318_000, "position": 84_000, "updated": 0,
+            "speed": 1, "playing": true, "canSeek": true, "canNext": true, "canPrevious": true,
+        },
+    })
+}
+
+fn start(port: u16, player: Box<dyn PlayerControl>) -> Fixture {
+    let apps = [
+        ("Disclaimer Customization", "disclaimer"),
+        ("Netflix", "netflix"),
+        ("Prime Video", "prime"),
+        ("Settings", "settings"),
+        ("SmartTube", "smarttube"),
+        ("Spotify", "spotify"),
+        ("Twitch", "twitch"),
+        ("VLC", "vlc"),
+        ("YouTube", "youtube"),
+    ];
+    let installed = apps.map(|(title, package)| Tile::App {
+        title: title.into(),
+        package: package.into(),
+    });
+    let catalog = Catalog::new(installed.into(), vec![], Prefs::default());
+    let (log, state) = (Arc::default(), Arc::new(Mutex::new(sample_state())));
+    let host = FakeTv {
+        log: Arc::clone(&log),
+        state: Arc::clone(&state),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (server, port) = Server::start(
+        port,
+        dir.path().join("devices.toml"),
+        Arc::new(Mutex::new(catalog)),
+        Box::new(host),
+        player,
+    )
+    .unwrap();
+    Fixture {
+        server,
+        port,
+        log,
+        state,
+        _dir: dir,
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        start(0, Box::new(Unavailable))
+    }
+
+    fn connect(&self, request: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        stream
+    }
+
+    fn send(&self, method: &str, path: &str, headers: &str, body: &str) -> Answer {
+        let mut stream = self.connect(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            self.port,
+            body.len()
+        ));
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        Answer {
+            status: head.split(' ').nth(1).unwrap().parse().unwrap(),
+            head: head.into(),
+            body: body.into(),
+        }
+    }
+
+    /// Returns the header that carries the cookie.
+    fn pair(&self) -> String {
+        assert_eq!(self.send("POST", "/api/pair/start", "", "").status, 200);
+        let shown = lock(&self.log).last().unwrap().clone();
+        let code = shown.split(' ').nth(1).unwrap().to_owned();
+        let body = json!({ "code": code }).to_string();
+        let answer = self.send("POST", "/api/pair", "", &body);
+        assert_eq!(answer.status, 200);
+        let cookie = answer.head.split("Set-Cookie: ").nth(1).unwrap();
+        assert!(cookie.contains("HttpOnly; SameSite=Strict"));
+        format!("Cookie: {}\r\n", cookie.split(';').next().unwrap())
+    }
+}
+
+#[test]
+fn nothing_but_the_page_works_without_pairing() {
+    let tv = Fixture::new();
+    for path in ["/", "/app.css", "/app.js", "/manifest.webmanifest"] {
+        assert_eq!(tv.send("GET", path, "", "").status, 200, "{path}");
+    }
+    for path in ["/api/state", "/api/events", "/api/apps", "/api/nothing"] {
+        assert_eq!(tv.send("GET", path, "", "").status, 401, "{path}");
+    }
+    let forged = "Cookie: hearth=\r\n";
+    let key = r#"{"key":"up"}"#;
+    assert_eq!(tv.send("POST", "/api/key", "", key).status, 401);
+    assert_eq!(tv.send("POST", "/api/key", forged, key).status, 401);
+    assert!(lock(&tv.log).is_empty());
+}
+
+#[test]
+fn a_paired_phone_drives_the_tv() {
+    let tv = Fixture::new();
+    assert!(!tv.server.has_devices());
+    let phone = tv.pair();
+    assert!(tv.server.has_devices());
+    lock(&tv.log).clear();
+    let post = |path: &str, body: &str| tv.send("POST", path, &phone, body).status;
+    assert_eq!(post("/api/key", r#"{"key":"up"}"#), 200);
+    assert_eq!(post("/api/key", r#"{"key":"sideways"}"#), 400);
+    assert_eq!(post("/api/key", "nonsense"), 400);
+    assert_eq!(post("/api/apps/launch", r#"{"package":"vlc"}"#), 200);
+    assert_eq!(post("/api/apps/launch", r#"{"package":"gone"}"#), 404);
+    assert_eq!(post("/api/open", r#"{"url":"https://youtu.be/abc"}"#), 200);
+    assert_eq!(post("/api/open", r#"{"url":"https://evil.com"}"#), 400);
+    let seek = r#"{"action":"seek","position":5000}"#;
+    assert_eq!(post("/api/media", seek), 200);
+    assert_eq!(post("/api/inputs/switch", r#"{"id":"HW5"}"#), 409);
+    assert_eq!(post("/api/player", r#"{"action":"pause"}"#), 501);
+    assert_eq!(
+        *lock(&tv.log),
+        [
+            "press Up",
+            "launch vlc",
+            "open https://www.youtube.com/watch?v=abc",
+            "media seek 5000",
+            "input HW5",
+        ]
+    );
+    assert_eq!(post("/api/unpair", ""), 200);
+    assert_eq!(post("/api/key", r#"{"key":"up"}"#), 401);
+}
+
+#[test]
+fn apps_are_hidden_and_pinned() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    let hide = r#"{"package":"netflix","hidden":true}"#;
+    tv.send("POST", "/api/apps/hide", &phone, hide);
+    let pin = r#"{"pinned":["vlc"]}"#;
+    tv.send("POST", "/api/apps/pin", &phone, pin);
+    let apps = tv.send("GET", "/api/apps", &phone, "").json()["apps"].clone();
+    assert_eq!(apps[0]["title"], "VLC");
+    assert_eq!(apps[0]["pinned"], true);
+    let hidden: Vec<_> = apps
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|app| app["hidden"] == true)
+        .map(|app| app["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(hidden, ["Disclaimer Customization", "Netflix"]);
+    assert_eq!(lock(&tv.log).last().unwrap(), "catalog");
+}
+
+#[test]
+fn other_web_pages_cannot_use_the_cookie() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    let key = r#"{"key":"up"}"#;
+    let foreign = format!("{phone}Origin: https://evil.com\r\n");
+    assert_eq!(tv.send("POST", "/api/key", &foreign, key).status, 403);
+    assert_eq!(tv.send("POST", "/api/pair/start", &foreign, "").status, 403);
+    let own = format!("{phone}Origin: http://127.0.0.1:{}\r\n", tv.port);
+    assert_eq!(tv.send("POST", "/api/key", &own, key).status, 200);
+
+    let mut stream = tv.connect("GET / HTTP/1.1\r\nHost: evil.com\r\n\r\n");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 403"));
+}
+
+#[test]
+fn updates_are_sent_only_when_something_changed() {
+    let tv = Fixture::new();
+    let phone = tv.pair();
+    let stream = tv.connect(&format!(
+        "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\n{phone}\r\n"
+    ));
+    let mut lines = BufReader::new(stream).lines().map(Result::unwrap);
+    let mut next = || {
+        let line = lines.find(|line| line.starts_with("data: ")).unwrap();
+        serde_json::from_str::<Value>(&line["data: ".len()..]).unwrap()
+    };
+    assert_eq!(next()["volume"]["level"], 7);
+    tv.server.changed();
+    thread::sleep(Duration::from_millis(100));
+    lock(&tv.state)["volume"]["level"] = json!(8);
+    tv.server.changed();
+    // The first, empty change was not sent, or this would still be 7.
+    assert_eq!(next()["volume"]["level"], 8);
+}
+
+#[test]
+fn a_silent_connection_does_not_block_others() {
+    let tv = Fixture::new();
+    let _silent: Vec<_> = (0..6).map(|_| tv.connect("")).collect();
+    assert_eq!(tv.send("GET", "/", "", "").status, 200);
+}
+
+#[test]
+fn the_players_wire_format_is_stable() {
+    let command: PlayerCommand =
+        serde_json::from_str(r#"{"action":"seek","position":90000}"#).unwrap();
+    assert_eq!(command, PlayerCommand::Seek { position: 90_000 });
+    let command: PlayerCommand = serde_json::from_str(r#"{"action":"track","id":"s1"}"#).unwrap();
+    assert_eq!(command, PlayerCommand::Track { id: "s1".into() });
+}
+
+/// A player to look at in the page.
+struct FakePlayer(AtomicBool);
+
+impl PlayerControl for FakePlayer {
+    fn state(&self) -> Option<PlayerState> {
+        let track = |id: &str, kind, name: &str, selected| Track {
+            id: id.into(),
+            kind,
+            name: name.into(),
+            selected,
+        };
+        std::env::var_os("HEARTH_DEMO_PLAYER").map(|_| PlayerState {
+            title: "Vesničko má středisková (1985)".into(),
+            playing: self.0.load(Ordering::Relaxed),
+            position: 2_520_000,
+            duration: 5_880_000,
+            tracks: vec![
+                track("a1", TrackKind::Audio, "Czech", true),
+                track("a2", TrackKind::Audio, "English", false),
+                track("s1", TrackKind::Subtitle, "English", true),
+            ],
+        })
+    }
+    fn command(&self, _: PlayerCommand) -> Result<(), String> {
+        self.0.fetch_xor(true, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// Serves the page with made-up data, to work on it without a TV:
+/// `cargo test demo -- --ignored --nocapture`, then open the address it prints.
+#[test]
+#[ignore = "runs until it is stopped"]
+fn demo() {
+    let tv = start(8099, Box::new(FakePlayer(AtomicBool::new(true))));
+    println!("http://127.0.0.1:{}", tv.port);
+    let mut shown = 0;
+    loop {
+        thread::sleep(Duration::from_millis(200));
+        tv.server.changed();
+        let log = lock(&tv.log);
+        for entry in &log[shown..] {
+            println!("{entry}");
+        }
+        shown = log.len();
+    }
+}

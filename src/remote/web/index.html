@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hearth</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="hearth">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-180.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<!-- Icons are drawn on a 24 px grid. Playback icons are filled, the others are strokes. -->
+<svg hidden>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.8 6.7a7.5 7.5 0 0 1 0 10.6"/></symbol>
+  <symbol id="i-muted" viewBox="0 0 24 24"><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m16 9.5 5 5m0-5-5 5"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.5"/></symbol>
+  <symbol id="i-remote" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M12 15.5h.01" stroke-width="2.25"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 20.5h8"/></symbol>
+  <symbol id="i-hdmi" viewBox="0 0 24 24"><path d="M4 8.5h16V13l-2.5 2.5h-11L4 13z"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M7.5 7h9a5 5 0 0 1 4.9 4.1l.6 3.6a2.6 2.6 0 0 1-4.6 2L15.5 14.5h-7L6.6 16.7a2.6 2.6 0 0 1-4.6-2l.6-3.6A5 5 0 0 1 7.5 7z"/><path d="M8 9.5v2.5M6.75 10.75h2.5M15.5 11.5h.010M17.5 9.7h.010"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 16v5M8.5 3.5h7l-1 6 3 3.5v2.5h-11V13l3-3.5z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.8v14.4a.8.8 0 0 0 1.22.680l11.6-7.2a.8.8 0 0 0 0-1.36L8.22 4.12A.8.8 0 0 0 7 4.8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4.5" width="4.2" height="15" rx="1"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5.7v12.6a.7.7 0 0 0 1.08.590L16 12.59a.7.7 0 0 0 0-1.18L6.08 5.11A.7.7 0 0 0 5 5.7z"/><rect x="17" y="5" width="2.4" height="14" rx=".8"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+</svg>
+
+<main id="pair" hidden>
+  <div class="pair-body">
+    <img src="/icon-180.png" width="48" height="48" alt="">
+    <h1>Enter the code shown on the TV</h1>
+    <p id="pair-text">Asking the TV for a code</p>
+    <label class="otp">
+      <span class="visually-hidden">Six digit code</span>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" spellcheck="false">
+      <span class="slots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    </label>
+    <button id="pair-again" class="button">Show the code again</button>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <h1>hearth</h1>
+    <p id="connection" role="status">Reconnecting</p>
+    <button id="menu-button" class="icon-button" popovertarget="menu" aria-label="More"><svg><use href="#i-more"/></svg></button>
+    <div id="menu" popover>
+      <button data-front>Show hearth on the TV</button>
+      <button id="unpair">Forget this phone</button>
+    </div>
+  </header>
+
+  <main id="remote" role="tabpanel" aria-labelledby="tab-remote">
+    <section id="playing" aria-label="Now playing">
+      <div class="track">
+        <div class="art"><svg><use href="#i-tv"/></svg><img id="art" alt=""></div>
+        <div class="names">
+          <p id="title"></p>
+          <p id="artist"></p>
+        </div>
+      </div>
+      <div class="scrubber">
+        <div class="rail"><div id="progress"></div></div>
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position">
+        <time id="position"></time><span id="source"></span><time id="duration"></time>
+      </div>
+      <div class="transport">
+        <button class="icon-button" data-media="stop" aria-label="Stop"><svg class="filled"><use href="#i-stop"/></svg></button>
+        <button class="icon-button" data-media="previous" aria-label="Previous"><svg class="filled flip"><use href="#i-next"/></svg></button>
+        <button class="play" data-media="toggle" aria-label="Play or pause"><svg class="filled i-play"><use href="#i-play"/></svg><svg class="filled i-pause"><use href="#i-pause"/></svg></button>
+        <button class="icon-button" data-media="next" aria-label="Next"><svg class="filled"><use href="#i-next"/></svg></button>
+      </div>
+      <div id="tracks" hidden></div>
+    </section>
+
+    <aside id="no-access" class="notice" hidden>
+      <p id="no-access-text"></p>
+      <div class="command"><code>adb shell cmd notification allow_listener dev.hearth/.MediaListener</code><button class="button" data-copy>Copy</button></div>
+    </aside>
+
+    <section class="pad-area" aria-label="Navigation">
+      <div class="screen">
+        <p id="screen-text"></p>
+        <button id="front" class="button" data-front>Show hearth</button>
+      </div>
+      <div id="pad">
+        <div class="ring">
+          <button data-key="up" aria-label="Up"><svg><use href="#i-chevron"/></svg></button>
+          <button data-key="right" aria-label="Right"><svg><use href="#i-chevron"/></svg></button>
+          <button data-key="left" aria-label="Left"><svg><use href="#i-chevron"/></svg></button>
+          <button data-key="down" aria-label="Down"><svg><use href="#i-chevron"/></svg></button>
+        </div>
+        <button class="ok" data-key="ok">OK</button>
+      </div>
+      <div class="keys">
+        <button class="key" data-key="back" aria-label="Back"><svg><use href="#i-back"/></svg></button>
+        <button class="key" data-key="home" aria-label="Home"><svg><use href="#i-home"/></svg></button>
+        <div class="volume" role="group" aria-label="Volume">
+          <button data-volume="down" aria-label="Volume down"><svg><use href="#i-minus"/></svg></button>
+          <button data-volume="mute" id="mute" aria-label="Mute"><svg><use href="#i-volume"/></svg><span id="level"></span></button>
+          <button data-volume="up" aria-label="Volume up"><svg><use href="#i-plus"/></svg></button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <main id="launch" role="tabpanel" aria-labelledby="tab-launch" hidden>
+    <form id="link">
+      <label for="url">Open a link</label>
+      <div class="field">
+        <input id="url" type="text" inputmode="url" placeholder="YouTube or Twitch link" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+        <button class="button primary">Open</button>
+      </div>
+    </form>
+
+    <aside id="no-start" class="notice" hidden>
+      <p>Android blocks opening apps while another one is on screen. Allow it once from a computer:</p>
+      <div class="command"><code>adb shell appops set dev.hearth SYSTEM_ALERT_WINDOW allow</code><button class="button" data-copy>Copy</button></div>
+    </aside>
+
+    <section id="inputs-section" hidden>
+      <h2>Inputs</h2>
+      <ul id="inputs"></ul>
+    </section>
+
+    <section>
+      <div class="heading"><h2>Apps</h2><button id="arrange" class="button">Arrange</button></div>
+      <ul id="apps"></ul>
+    </section>
+  </main>
+
+  <nav role="tablist" data-tab="remote">
+    <button id="tab-remote" role="tab" aria-controls="remote" aria-selected="true"><svg><use href="#i-remote"/></svg>Remote</button>
+    <button id="tab-launch" role="tab" aria-controls="launch" aria-selected="false"><svg><use href="#i-apps"/></svg>Apps</button>
+  </nav>
+</div>
+
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="heading"><h2 id="sheet-title">Arrange apps</h2><button id="sheet-close" class="icon-button" aria-label="Close"><svg><use href="#i-close"/></svg></button></div>
+  <ul id="rows"></ul>
+</dialog>
+
+<p id="toast" role="status"></p>
+<script src="/app.js"></script>
+</body>
+</html>

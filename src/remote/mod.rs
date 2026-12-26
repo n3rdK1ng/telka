@@ -1,0 +1,555 @@
+//! The phone remote: a small HTTP server on the local network, the page it serves and the JSON
+//! API behind that page. See the README for the endpoints.
+//!
+//! What acts on the TV is behind [`Host`], which `android.rs` implements, so that everything else
+//! runs in tests on a desktop.
+//!
+//! One thread accepts connections, one sends live updates, and each request gets a short-lived
+//! thread. Nothing wakes up while no phone is connected.
+
+#[cfg(target_os = "android")]
+mod android;
+mod auth;
+mod http;
+mod link;
+pub mod player;
+
+use std::io::Write;
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+#[cfg(target_os = "android")]
+pub use android::{address_hint, changed, start};
+
+use crate::catalog::Catalog;
+use crate::input::Action;
+use auth::{Auth, CODE_LIFETIME, Refusal, is_local};
+use http::{Request, Response};
+use link::Link;
+use player::{PlayerCommand, PlayerControl};
+
+/// Requests handled at once. A browser opens up to six connections.
+const MAX_REQUESTS: usize = 24;
+/// Phones with the page open.
+const MAX_LISTENERS: usize = 8;
+const COOKIE: &str = "hearth";
+/// 400 days, the longest that browsers accept. Every visit renews it.
+const COOKIE_AGE: u32 = 400 * 24 * 60 * 60;
+
+/// What the server needs from the TV. Errors are messages for the user.
+pub trait Host: Send + Sync + 'static {
+    /// Drives hearth's own navigation.
+    fn press(&self, action: Action) -> Result<(), String>;
+    /// Shows a pairing code on the TV, or hides it. `paired` tells whether any phone is paired.
+    fn show_code(&self, code: Option<&str>, paired: bool);
+    /// The catalog was changed from the phone.
+    fn catalog_changed(&self) -> Result<(), String>;
+    /// PNG.
+    fn icon(&self, package: &str) -> Option<Vec<u8>>;
+    fn launch(&self, package: &str) -> Result<(), String>;
+    fn front(&self) -> Result<(), String>;
+    fn open(&self, link: &Link) -> Result<(), String>;
+    fn inputs(&self) -> Result<Value, String>;
+    fn switch_input(&self, id: &str) -> Result<(), String>;
+    /// A JSON object with everything that the page shows live. Equal when nothing has changed.
+    fn state(&self) -> Result<Value, String>;
+    /// Milliseconds on the clock that `media.updated` in the state refers to.
+    fn now(&self) -> i64;
+    /// JPEG.
+    fn art(&self) -> Option<Vec<u8>>;
+    fn control_media(&self, action: &str, position: i64) -> Result<(), String>;
+    fn change_volume(&self, action: &str) -> Result<(), String>;
+}
+
+enum Event {
+    Changed,
+    Listener(TcpStream),
+}
+
+pub struct Server {
+    host: Box<dyn Host>,
+    player: Box<dyn PlayerControl>,
+    catalog: Arc<Mutex<Catalog>>,
+    auth: Mutex<Auth>,
+    events: Sender<Event>,
+    requests: AtomicUsize,
+}
+
+impl Server {
+    /// Listens on all IPv4 addresses. Returns the server and the port it got.
+    pub fn start(
+        port: u16,
+        devices_file: PathBuf,
+        catalog: Arc<Mutex<Catalog>>,
+        host: Box<dyn Host>,
+        player: Box<dyn PlayerControl>,
+    ) -> Result<(Arc<Self>, u16), String> {
+        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
+            .map_err(|e| format!("The phone remote cannot use port {port}: {e}"))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let (events, received) = channel();
+        let server = Arc::new(Self {
+            host,
+            player,
+            catalog,
+            auth: Mutex::new(Auth::load(devices_file)),
+            events,
+            requests: AtomicUsize::new(0),
+        });
+        spawn("remote-events", {
+            let server = server.clone();
+            move || server.send_updates(&received)
+        })?;
+        spawn("remote-accept", {
+            let server = server.clone();
+            move || server.accept(&listener)
+        })?;
+        Ok((server, port))
+    }
+
+    /// Tells the phones that something in the state may be different.
+    pub fn changed(&self) {
+        let _ = self.events.send(Event::Changed);
+    }
+
+    pub fn has_devices(&self) -> bool {
+        lock(&self.auth).has_devices()
+    }
+
+    fn accept(self: &Arc<Self>, listener: &TcpListener) {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                // For example, too many open files.
+                thread::sleep(Duration::from_secs(1));
+                continue;
+            };
+            if !stream.peer_addr().is_ok_and(|peer| is_local(peer.ip())) {
+                continue;
+            }
+            if self.requests.fetch_add(1, Ordering::Relaxed) >= MAX_REQUESTS {
+                self.requests.fetch_sub(1, Ordering::Relaxed);
+                continue;
+            }
+            let server = self.clone();
+            let spawned = spawn("remote-request", move || {
+                server.serve(stream);
+                server.requests.fetch_sub(1, Ordering::Relaxed);
+            });
+            if spawned.is_err() {
+                self.requests.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    fn serve(self: &Arc<Self>, mut stream: TcpStream) {
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+        let Some(request) = Request::read(&mut stream) else {
+            return;
+        };
+        if (request.method.as_str(), request.path.as_str()) == ("GET", "/api/events")
+            && self.check(&request).is_none()
+        {
+            let _ = self.events.send(Event::Listener(stream));
+            return;
+        }
+        let _ = self.respond(&request).write(&mut stream);
+    }
+
+    fn respond(self: &Arc<Self>, request: &Request) -> Response {
+        if !request.names_an_address() {
+            return Response::error(403, "Open the remote by the TV's IP address.");
+        }
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", path) if !path.starts_with("/api/") => self.page(request),
+            ("POST", "/api/pair/start") if request.same_origin() => self.start_pairing(),
+            ("POST", "/api/pair") if request.same_origin() => self.finish_pairing(request),
+            _ => match self.check(request) {
+                Some(refusal) => refusal,
+                None => self.api(request).unwrap_or_else(|response| response),
+            },
+        }
+    }
+
+    /// The answer to a request that must not reach the API.
+    fn check(&self, request: &Request) -> Option<Response> {
+        if !request.names_an_address() || (request.method != "GET" && !request.same_origin()) {
+            return Some(Response::error(403, "This request came from another page."));
+        }
+        let paired = token(request).is_some_and(|token| lock(&self.auth).accepts(token));
+        (!paired).then(|| Response::error(401, "This device is not paired."))
+    }
+
+    /// The page holds nothing private, so it needs no pairing.
+    fn page(&self, request: &Request) -> Response {
+        let (content_type, body): (_, &[u8]) = match request.path.as_str() {
+            "/" => ("text/html; charset=utf-8", include_bytes!("web/index.html")),
+            "/app.css" => ("text/css; charset=utf-8", include_bytes!("web/app.css")),
+            "/app.js" => (
+                "text/javascript; charset=utf-8",
+                include_bytes!("web/app.js"),
+            ),
+            "/manifest.webmanifest" => (
+                "application/manifest+json",
+                include_bytes!("web/manifest.webmanifest"),
+            ),
+            "/icon-180.png" => ("image/png", include_bytes!("web/icon-180.png")),
+            "/icon-512.png" => ("image/png", include_bytes!("web/icon-512.png")),
+            _ => return Response::error(404, "There is nothing here."),
+        };
+        let mut response = Response::new(200, content_type, body)
+            .with("Cache-Control", "no-cache")
+            .with(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                 img-src 'self' data:; connect-src 'self'; manifest-src 'self'; \
+                 frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            )
+            .with("Referrer-Policy", "no-referrer");
+        if request.path == "/"
+            && let Some(token) = token(request)
+            && lock(&self.auth).accepts(token)
+        {
+            response = response.with("Set-Cookie", cookie(token, COOKIE_AGE));
+        }
+        response
+    }
+
+    fn start_pairing(self: &Arc<Self>) -> Response {
+        let (result, paired) = {
+            let mut auth = lock(&self.auth);
+            (auth.start_pairing(Instant::now()), auth.has_devices())
+        };
+        let (code, lifetime) = match result {
+            Ok(pairing) => pairing,
+            Err(refusal) => return refused(&refusal),
+        };
+        self.host.show_code(Some(&code), paired);
+        // Only once per code, or repeated requests would pile up threads.
+        if lifetime == CODE_LIFETIME {
+            let server = self.clone();
+            let _ = spawn("remote-code", move || {
+                thread::sleep(lifetime);
+                let auth = lock(&server.auth);
+                // Another code may be on screen by now.
+                if auth.code_expired(Instant::now()) {
+                    server.host.show_code(None, auth.has_devices());
+                }
+            });
+        }
+        Response::json(200, &json!({ "expires": lifetime.as_secs() }))
+    }
+
+    fn finish_pairing(&self, request: &Request) -> Response {
+        #[derive(Deserialize)]
+        struct Body {
+            code: String,
+        }
+        let Ok(Body { code }) = body(request) else {
+            return bad_request();
+        };
+        let (result, paired) = {
+            let mut auth = lock(&self.auth);
+            let result = auth.finish_pairing(code.trim(), Instant::now());
+            (result, auth.has_devices())
+        };
+        match result {
+            Ok(token) => {
+                self.host.show_code(None, paired);
+                // Also for clients that keep no cookies: `Authorization: Bearer <token>`.
+                Response::json(200, &json!({ "token": token }))
+                    .with("Set-Cookie", cookie(&token, COOKIE_AGE))
+            }
+            Err(refusal) => {
+                if refusal != Refusal::WrongCode {
+                    self.host.show_code(None, paired);
+                }
+                refused(&refusal)
+            }
+        }
+    }
+
+    /// Both variants are answers; `Err` only allows `?`.
+    fn api(&self, request: &Request) -> Result<Response, Response> {
+        #[derive(Deserialize)]
+        struct Key {
+            key: String,
+        }
+        #[derive(Deserialize)]
+        struct Package {
+            package: String,
+        }
+        #[derive(Deserialize)]
+        struct Hide {
+            package: String,
+            hidden: bool,
+        }
+        #[derive(Deserialize)]
+        struct Pin {
+            pinned: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct Input {
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Open {
+            url: String,
+        }
+        #[derive(Deserialize)]
+        struct Control {
+            action: String,
+            #[serde(default)]
+            position: i64,
+        }
+
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/api/state") => {
+                let state = self.state().map_err(failed)?;
+                Ok(Response::json(200, &self.stamped(state)))
+            }
+            ("POST", "/api/unpair") => {
+                let token = token(request).unwrap_or_default();
+                let (result, paired) = {
+                    let mut auth = lock(&self.auth);
+                    (auth.forget(token), auth.has_devices())
+                };
+                result.map_err(failed)?;
+                self.host.show_code(None, paired);
+                Ok(Response::json(200, &json!({})).with("Set-Cookie", cookie("", 0)))
+            }
+            ("POST", "/api/key") => {
+                let Key { key } = body(request)?;
+                done(self.host.press(action(&key).ok_or_else(bad_request)?))
+            }
+            ("POST", "/api/front") => done(self.host.front()),
+            ("GET", "/api/apps") => {
+                let catalog = lock(&self.catalog);
+                let answer = json!({ "revision": catalog.revision(), "apps": catalog.apps() });
+                Ok(Response::json(200, &answer))
+            }
+            ("GET", "/api/apps/icon") => {
+                let package = request.query("package").unwrap_or_default();
+                self.known(package)?;
+                let icon = self.host.icon(package).ok_or_else(not_found)?;
+                Ok(Response::new(200, "image/png", icon)
+                    .with("Cache-Control", "private, max-age=604800"))
+            }
+            ("POST", "/api/apps/launch") => {
+                let Package { package } = body(request)?;
+                self.known(&package)?;
+                done(self.host.launch(&package))
+            }
+            ("POST", "/api/apps/hide") => {
+                let Hide { package, hidden } = body(request)?;
+                self.known(&package)?;
+                lock(&self.catalog).set_hidden(&package, hidden);
+                self.changed();
+                done(self.host.catalog_changed())
+            }
+            ("POST", "/api/apps/pin") => {
+                let Pin { pinned } = body(request)?;
+                lock(&self.catalog).set_pinned(pinned);
+                self.changed();
+                done(self.host.catalog_changed())
+            }
+            ("GET", "/api/inputs") => {
+                let inputs = self.host.inputs().map_err(failed)?;
+                Ok(Response::json(200, &json!({ "inputs": inputs })))
+            }
+            ("POST", "/api/inputs/switch") => {
+                let Input { id } = body(request)?;
+                done(self.host.switch_input(&id))
+            }
+            ("POST", "/api/open") => {
+                let Open { url } = body(request)?;
+                let link = link::parse(&url)
+                    .ok_or_else(|| Response::error(400, "That is not a YouTube or Twitch link."))?;
+                done(self.host.open(&link))
+            }
+            ("POST", "/api/media") => {
+                let Control { action, position } = body(request)?;
+                done(self.host.control_media(&action, position.max(0)))
+            }
+            ("GET", "/api/media/art") => {
+                let art = self.host.art().filter(|art| !art.is_empty());
+                Ok(Response::new(200, "image/jpeg", art.ok_or_else(not_found)?)
+                    .with("Cache-Control", "private, max-age=3600"))
+            }
+            ("POST", "/api/volume") => {
+                let Control { action, .. } = body(request)?;
+                done(self.host.change_volume(&action))
+            }
+            ("GET", "/api/player") => {
+                let state = json!({ "player": self.player.state() });
+                Ok(Response::json(200, &state))
+            }
+            ("POST", "/api/player") => {
+                let command: PlayerCommand = body(request)?;
+                let result = self.player.command(command);
+                result.map_err(|error| Response::error(501, &error))?;
+                self.changed();
+                Ok(Response::json(200, &json!({})))
+            }
+            _ => Err(not_found()),
+        }
+    }
+
+    fn known(&self, package: &str) -> Result<(), Response> {
+        let known = lock(&self.catalog).contains(package);
+        known.then_some(()).ok_or_else(not_found)
+    }
+
+    fn state(&self) -> Result<Value, String> {
+        let mut state = self.host.state()?;
+        state["apps"] = json!(lock(&self.catalog).revision());
+        state["player"] = json!(self.player.state());
+        Ok(state)
+    }
+
+    /// Adds the time, by which the page works out the current position in what is playing.
+    fn stamped(&self, mut state: Value) -> Value {
+        state["now"] = json!(self.host.now());
+        state
+    }
+
+    /// Server-sent events: the whole state, whenever it is different.
+    fn send_updates(&self, received: &Receiver<Event>) {
+        let mut listeners: Vec<TcpStream> = Vec::new();
+        let mut sent = Value::Null;
+        loop {
+            let event = if listeners.is_empty() {
+                received.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            } else {
+                received.recv_timeout(Duration::from_secs(20))
+            };
+            let mut added = Vec::new();
+            match event {
+                Ok(Event::Listener(stream)) => added.push(stream),
+                Ok(Event::Changed) if listeners.is_empty() => continue,
+                Ok(Event::Changed) => {
+                    // One action often causes several changes in a row.
+                    thread::sleep(Duration::from_millis(40));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    // The only way to notice a phone that vanished.
+                    listeners.retain_mut(|stream| stream.write_all(b":\n\n").is_ok());
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            for event in received.try_iter() {
+                if let Event::Listener(stream) = event {
+                    added.push(stream);
+                }
+            }
+            let state = match self.state() {
+                Ok(state) => state,
+                Err(error) => {
+                    eprintln!("hearth: {error}");
+                    continue;
+                }
+            };
+            let message = format!("data: {}\n\n", self.stamped(state.clone()));
+            if state != sent {
+                listeners.retain_mut(|stream| stream.write_all(message.as_bytes()).is_ok());
+                sent = state;
+            }
+            for mut stream in added {
+                let start = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                     Cache-Control: no-store\r\nConnection: close\r\n\r\nretry: 2000\n{message}"
+                );
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                if stream.write_all(start.as_bytes()).is_ok() {
+                    if listeners.len() == MAX_LISTENERS {
+                        listeners.remove(0);
+                    }
+                    listeners.push(stream);
+                }
+            }
+        }
+    }
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    thread::Builder::new()
+        .name(name.into())
+        .stack_size(512 * 1024)
+        .spawn(work)
+        .map(drop)
+        .map_err(|e| format!("The phone remote cannot start a thread: {e}"))
+}
+
+/// A panic in another thread must not take the remote down.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn token(request: &Request) -> Option<&str> {
+    let bearer = |value: &'_ str| value.starts_with("Bearer ");
+    match request.header("authorization").filter(|v| bearer(v)) {
+        Some(value) => Some(&value["Bearer ".len()..]),
+        None => request.cookie(COOKIE),
+    }
+}
+
+fn cookie(token: &str, age: u32) -> String {
+    format!("{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict")
+}
+
+fn action(key: &str) -> Option<Action> {
+    Some(match key {
+        "up" => Action::Up,
+        "down" => Action::Down,
+        "left" => Action::Left,
+        "right" => Action::Right,
+        "ok" => Action::Select,
+        "back" => Action::Back,
+        "home" => Action::Home,
+        _ => return None,
+    })
+}
+
+fn body<T: DeserializeOwned>(request: &Request) -> Result<T, Response> {
+    serde_json::from_slice(&request.body).map_err(|_| bad_request())
+}
+
+fn done(result: Result<(), String>) -> Result<Response, Response> {
+    result
+        .map(|()| Response::json(200, &json!({})))
+        .map_err(failed)
+}
+
+fn failed(message: String) -> Response {
+    Response::error(409, &message)
+}
+
+fn bad_request() -> Response {
+    Response::error(400, "The request is malformed.")
+}
+
+fn not_found() -> Response {
+    Response::error(404, "There is nothing here.")
+}
+
+fn refused(refusal: &Refusal) -> Response {
+    match refusal {
+        Refusal::WrongCode => Response::error(403, "Wrong code. Check the TV and try again."),
+        Refusal::NoCode => Response::error(403, "That code has expired."),
+        Refusal::LockedOut => Response::error(429, "Too many wrong codes. Try again in a minute."),
+        Refusal::CannotSave(error) => Response::error(503, error),
+    }
+}
+
+#[cfg(test)]
+mod tests;

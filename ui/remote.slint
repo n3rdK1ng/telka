@@ -1,0 +1,44 @@
+// What the phone remote shows on the TV. The caller passes the theme's sizes and colors.
+
+// Where to find the remote, until the first phone is paired.
+export component RemoteHint inherits Text {
+    in property <length> u;
+    in property <string> address;
+    in property <color> text-color;
+    text: "Phone remote: " + address;
+    color: text-color;
+    font-size: 30 * u;
+    vertical-alignment: center;
+}
+
+export component RemoteCode inherits Rectangle {
+    in property <length> u;
+    in property <string> code;
+    in property <color> surface;
+    in property <color> text-color;
+    in property <color> muted;
+    in property <color> accent;
+    width: 640 * u;
+    height: 270 * u;
+    border-radius: 28 * u;
+    border-width: 3 * u;
+    border-color: accent;
+    background: surface;
+
+    Text {
+        x: 48 * root.u;
+        y: 38 * root.u;
+        text: "Type this code on your phone";
+        color: root.muted;
+        font-size: 34 * root.u;
+    }
+    Text {
+        x: 48 * root.u;
+        y: 98 * root.u;
+        text: root.code;
+        color: root.text-color;
+        font-size: 104 * root.u;
+        font-weight: 700;
+        letter-spacing: 12 * root.u;
+    }
+}

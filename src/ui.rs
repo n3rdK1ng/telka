@@ -208,6 +208,20 @@ impl Shell {
             });
     }
 
+    /// Shows the pairing code of the phone remote, or hides it when empty.
+    #[cfg(target_os = "android")]
+    pub fn show_remote(&self, code: &str, address: Option<&str>) {
+        self.window.set_remote_code(code.into());
+        self.show_remote_address(address);
+    }
+
+    /// Shows where a phone finds the remote, or hides it.
+    #[cfg(target_os = "android")]
+    pub fn show_remote_address(&self, address: Option<&str>) {
+        self.window
+            .set_remote_address(address.unwrap_or_default().into());
+    }
+
     #[cfg(target_os = "android")]
     pub fn stop_clock(&self) {
         self.clock.stop();
