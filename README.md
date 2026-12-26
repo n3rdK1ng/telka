@@ -1,7 +1,8 @@
 # hearth
 
 A TV launcher driven by a remote or keyboard: rows of tiles that start programs or browse
-folders of videos. It sends nothing over the network. Written in Rust with [Slint](https://slint.dev);
+folders of videos. It connects to nothing on the network; on Android TV it can be controlled from a
+phone on the same network. Written in Rust with [Slint](https://slint.dev);
 videos play in [mpv](https://mpv.io).
 
 ![Home screen](docs/home.png)
@@ -107,8 +108,8 @@ installed apps, with their banner or icon, and the system settings.
 
 ![Home screen on Android](docs/android-home.png)
 
-**Tested only on an arm64 phone emulator (API 34) at 1080p, never on a TV. The 32-bit ARM build has
-been linked but never run, and Android 10 has not been tried.**
+**Tested on arm64 phone emulators (API 29 and 34) at 1080p. The 32-bit ARM build has run on one
+Android 10 TV, but not yet with the phone remote.**
 
 ### Build
 
@@ -179,6 +180,76 @@ adb -s $TV push config.toml /sdcard/Android/data/dev.hearth/files/config.toml
 adb -s $TV shell am force-stop dev.hearth
 ```
 
+```toml
+hidden = ["com.example.demo"]   # leaves apps out of the app row; goes above the first [[section]]
+
+[remote]                        # the phone remote; everything is optional
+enabled = true
+port = 8080
+youtube_app = "org.smarttube.stable"
+twitch_app = "tv.twitch.android.app"
+input_app = "com.smartdevice.livetv"   # shows HDMI inputs
+```
+
+Some system entries that are not really apps are hidden from the start. The phone remote can show
+them again, hide others and choose the order; its choices win over `hidden`.
+
+### Phone remote
+
+![Remote](docs/remote.png) ![Apps](docs/remote-apps.png)
+
+hearth serves a web page to phones on the same network: a D-pad for hearth itself, app and HDMI
+input switching, YouTube and Twitch links, volume, and control of whatever is playing. Until the
+first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`. Open it
+and type the code that appears on the TV. "Add to Home Screen" makes it look like an app.
+
+Two permissions can only be granted over adb, once:
+
+```sh
+# Open apps, links and inputs, or return to hearth, while another app is on screen (Android 10+)
+adb -s $TV shell appops set dev.hearth SYSTEM_ALERT_WINDOW allow
+# See and seek what is playing. Without it only play, pause, stop and skip work.
+adb -s $TV shell cmd notification allow_listener dev.hearth/.MediaListener
+```
+
+Android 10 and older refuse the second one on devices that call themselves low on memory
+(`adb -s $TV shell getprop ro.config.low_ram` prints `true`).
+
+**Security.** The server answers only private addresses, and only paired phones get past the
+pairing page. A code is valid for two minutes; five wrong ones block pairing for a minute. Pages
+from other origins are refused. The connection is plain HTTP, so anyone able to read the traffic
+in your network could copy a phone's token. The INTERNET permission is used for this server only.
+Clearing hearth's data forgets all phones.
+
+**API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
+is `{"error": "message for the user"}` with a 4xx or 5xx status.
+
+| Endpoint | Body or answer |
+| --- | --- |
+| `POST /api/pair/start` | Shows a code on the TV |
+| `POST /api/pair` | `{"code": "123456"}`, answers `{"token"}` |
+| `POST /api/unpair` | Forgets this phone |
+| `GET /api/state` | What is playing, volume, permissions, whether hearth is on screen |
+| `GET /api/events` | The same as server-sent events, whenever it changes |
+| `POST /api/key` | `{"key"}`: up, down, left, right, ok, back, home |
+| `POST /api/front` | Brings hearth to the front |
+| `GET /api/apps`, `GET /api/apps/icon?package=` | All apps, including hidden ones; a PNG |
+| `POST /api/apps/launch` | `{"package"}` |
+| `POST /api/apps/hide` | `{"package", "hidden"}` |
+| `POST /api/apps/pin` | `{"pinned": ["package", …]}`, the apps to put first |
+| `GET /api/inputs`, `POST /api/inputs/switch` | HDMI and CEC inputs; `{"id"}` |
+| `POST /api/open` | `{"url"}`, a YouTube or Twitch link |
+| `POST /api/media` | `{"action"}`: play, pause, toggle, next, previous, stop, seek with `position` in ms |
+| `GET /api/media/art` | Cover of what is playing, if its app supplies one |
+| `POST /api/volume` | `{"action"}`: up, down, mute |
+| `GET /api/player`, `POST /api/player` | hearth's own player. **There is none yet: `null` and 501.** See [`player.rs`](src/remote/player.rs) |
+
+To work on the page without a TV: `cargo test demo -- --ignored --nocapture`.
+
+**Tested on Android 10 phone and Android 14 TV emulators, with SmartTube. HDMI and CEC inputs have never been
+tried, because an emulator has none, nor has the Twitch app.** `adb logcat -s hearth` lists the
+inputs a TV reports whenever the page asks for them.
+
 ### Limits on Android
 
 - `command` tiles show a message, and `[player]` is ignored.
@@ -188,7 +259,8 @@ adb -s $TV shell am force-stop dev.hearth
   reads folders by path through legacy storage. From Android 11 only folders and media files are
   visible.
 - Network shares are not supported.
-- There are no tiles for HDMI inputs, no search and no recommendations.
+- HDMI inputs are only on the phone remote. There is no search and there are no recommendations.
+- The phone remote cannot move the cursor in other apps or type into them.
 - A changed icon appears after hearth restarts.
 - Slint has only its Skia renderer on Android, which is most of the APK's size.
 
