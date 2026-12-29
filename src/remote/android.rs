@@ -52,6 +52,7 @@ bind_java_type! {
         fn icon(package: JString) -> jbyte[],
         fn show_code(code: JString),
         fn awake() -> jboolean,
+        fn keep_serving(),
         fn stay_running(),
         fn stop_running(),
         fn wake_by_lock() -> JString,
@@ -79,12 +80,12 @@ pub fn start(
         let base = unsafe { env.as_cast_raw::<AndroidActivity>(activity)? };
         let remote = JavaRemote::new(env, base.as_ref())?;
         Ok((
-            env.new_global_ref(remote)?,
+            Arc::new(env.new_global_ref(remote)?),
             AndroidConnector::new(env, data_dir.into(), config.remote.system_relay.clone())?,
         ))
     })?;
     let host = AndroidHost {
-        remote,
+        remote: remote.clone(),
         activity: activity.clone(),
         config: config.remote.clone(),
         apps_file: data_dir.join("apps.toml"),
@@ -100,7 +101,7 @@ pub fn start(
     )?;
     println!("telka: the phone remote listens on port {port}");
     let _ = SERVER.set(server);
-    Ok(())
+    activity.call(|env, _| remote.keep_serving(env))
 }
 
 /// Tells the phones that something may look different.
@@ -141,7 +142,7 @@ extern "system" fn Java_dev_telka_Remote_changed(_: EnvUnowned<'_>) {
 }
 
 struct AndroidHost {
-    remote: Global<JavaRemote<'static>>,
+    remote: Arc<Global<JavaRemote<'static>>>,
     activity: Activity,
     config: config::Remote,
     apps_file: PathBuf,

@@ -211,6 +211,11 @@ final class Remote {
         }
     }
 
+    /** Protects the server from being killed behind another app. */
+    void keepServing() {
+        RemoteService.start(context);
+    }
+
     // Power
 
     /** Whether the TV is on. It is also on while a screensaver runs. */

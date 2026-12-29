@@ -324,6 +324,10 @@ telka talks only to this service, on ports 6467 (pairing) and 6466 or the relay'
 service's public key when pairing, and connects to no other later. If the service gets a new key, for
 example because its data was cleared, the page asks to connect again.
 
+**Behind other apps.** Android kills apps in the background when memory runs out, which on a TV is
+often. A foreground service keeps telka, and so the page, running behind the app on screen. If Android
+kills telka all the same, the page is back once telka is opened.
+
 **Turning the TV on.** This works if the TV stays on the network while it is off; the setting for that
 is often called "Fast Boot" or "Quick Start". It then only sleeps, and the page says "The TV is off"
 and offers to turn it on. telka tries, in this order, the power key through the TV's remote service if
