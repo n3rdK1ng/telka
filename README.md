@@ -365,7 +365,7 @@ TV downloads nothing. Otherwise the app's icon is shown. `adb logcat -s telka` l
 ```sh
 cd web && bun install
 bun dev                              # with a pretend TV; /?tv=asleep and others are in dev/tv.ts
-TV=http://192.168.0.50:8080 bun dev  # with a real one, paired once more
+TV=http://192.168.0.50:8080 bun dev  # with a real one, paired once more; add --host to open it on a phone
 bun run check                        # types, lint, tests, and the build into web/dist
 ```
 
