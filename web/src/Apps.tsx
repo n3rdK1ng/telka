@@ -9,6 +9,8 @@ import { useList } from './use-list.ts'
 
 export const apps = signal<App[]>([])
 
+export const inputs = signal<Input[]>([])
+
 export async function loadApps() {
   apps.value = (await request<{ apps: App[] }>('apps')).apps
 }
@@ -42,14 +44,16 @@ export const Apps = (props: HTMLAttributes<HTMLDivElement>) => (
   </div>
 )
 
+export const launch = async (app: App) =>
+  (await tell('apps/launch', { package: app.package })) && toast(`Opening ${app.title}`)
+
+export const switchTo = async (input: Input) =>
+  (await tell('inputs/switch', { id: input.id })) && toast(`Switching to ${input.label}`)
+
+export const isConsole = (input: Input) => /playstation|ps\d|xbox|switch|nintendo/i.test(input.label)
+
 const Tile = ({ app }: { app: App }) => (
-  <button
-    type="button"
-    className="shrinks block w-full text-left"
-    onClick={async () =>
-      (await tell('apps/launch', { package: app.package })) && toast(`Opening ${app.title}`)
-    }
-  >
+  <button type="button" className="shrinks block w-full text-left" onClick={() => launch(app)}>
     <AppPicture app={app} className="rounded-[10px]" lazy />
     <span className="mt-[7px] block truncate text-xs text-muted">{app.title}</span>
   </button>
@@ -132,13 +136,14 @@ function Link() {
 const STATES = { standby: 'in standby', connected: 'connected', disconnected: 'not connected' }
 
 function Inputs() {
-  const [inputs, setInputs] = useState<Input[]>([])
-  useList(tv.value?.inputs, async () => setInputs((await request<{ inputs: Input[] }>('inputs')).inputs))
-  if (!inputs.length) return null
+  useList(tv.value?.inputs, async () => {
+    inputs.value = (await request<{ inputs: Input[] }>('inputs')).inputs
+  })
+  if (!inputs.value.length) return null
 
   // Devices that told the TV their name come first: they are what people look for.
-  const devices = inputs.filter((input) => input.parent)
-  const sockets = inputs.filter((input) => !input.parent)
+  const devices = inputs.value.filter((input) => input.parent)
+  const sockets = inputs.value.filter((input) => !input.parent)
   const socketOf = (device: Input) => sockets.find((socket) => socket.id === device.parent)?.label
   // No input is left alone in a row.
   const columns = { 1: 'grid-cols-1', 2: 'grid-cols-2', 4: 'grid-cols-2' }[sockets.length] ?? 'grid-cols-3'
@@ -149,7 +154,7 @@ function Inputs() {
         {devices.map((device) => (
           <li key={device.id} className="col-span-full">
             <InputButton input={device} className="h-16 border-line-strong px-3.5">
-              {/playstation|ps\d|xbox|switch|nintendo/i.test(device.label) ? <Gamepad2 /> : <HdmiPort />}
+              {isConsole(device) ? <Gamepad2 /> : <HdmiPort />}
               <span className="min-w-0 truncate text-[15px] leading-[1.3]">
                 {device.label}
                 <small className="block text-xs font-normal text-muted">
@@ -182,9 +187,7 @@ const InputButton = ({
 }) => (
   <button
     type="button"
-    onClick={async () =>
-      (await tell('inputs/switch', { id: input.id })) && toast(`Switching to ${input.label}`)
-    }
+    onClick={() => switchTo(input)}
     className={`shrinks flex w-full items-center gap-3 rounded-xl border text-left text-sm font-medium hover:bg-raised active:bg-raised ${
       input.state === 'disconnected' ? 'text-faint' : ''
     } ${className}`}

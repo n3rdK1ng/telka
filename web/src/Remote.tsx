@@ -1,13 +1,27 @@
-import { ChevronUp, House, Keyboard, Minus, Plus, Undo2, Volume2, VolumeX } from 'lucide-preact'
+import { signal } from '@preact/signals'
+import {
+  ChevronUp,
+  CircleDot,
+  House,
+  Keyboard,
+  Minus,
+  Plus,
+  Touchpad,
+  Undo2,
+  Volume2,
+  VolumeX,
+} from 'lucide-preact'
 import type { HTMLAttributes } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { ConnectSheet } from './ConnectSheet.tsx'
+import { Favourites } from './Favourites.tsx'
 import { OnScreen } from './OnScreen.tsx'
 import { Player } from './Player.tsx'
 import { HoldButton, PressButton } from './press.tsx'
+import { SwipePad } from './SwipePad.tsx'
 import { TypeSheet } from './TypeSheet.tsx'
 import { enqueue, toast, tv } from './tv.ts'
-import { Command, Notice, round } from './ui.tsx'
+import { Command, IconButton, Notice, round } from './ui.tsx'
 
 /** Of a computer, for the keys of the TV. */
 const KEYBOARD: Record<string, string> = {
@@ -75,7 +89,17 @@ export function Remote(props: HTMLAttributes<HTMLDivElement>) {
       </div>
       <TypeSheet open={openTyping} />
 
-      <Pad dimmed={!reaches} />
+      {!asleep && <Favourites />}
+      <div className={`pad fades ${reaches ? '' : 'opacity-35'}`}>
+        {swiping.value ? <SwipePad press={press} /> : <Arrows />}
+        <IconButton
+          aria-label={swiping.value ? 'Use arrows' : 'Use swipes'}
+          onClick={togglePad}
+          className="absolute -right-10 -bottom-2 text-faint"
+        >
+          {swiping.value ? <CircleDot /> : <Touchpad />}
+        </IconButton>
+      </div>
       <div className="mt-6 grid grid-cols-[56px_56px_1fr] gap-3 pb-5 [grid-area:keys] short:mt-4 short:pb-3 sideways:m-0 sideways:grid-cols-2 sideways:content-center sideways:p-0">
         <Key name="back" label="Back" dimmed={!reaches}>
           <Undo2 />
@@ -122,8 +146,15 @@ const ARROWS = {
   down: 'translate-x-2.5 translate-y-2.5 rotate-135',
 }
 
-const Pad = ({ dimmed }: { dimmed: boolean }) => (
-  <div className={`pad fades ${dimmed ? 'opacity-35' : ''}`}>
+/** Each phone remembers which pad it uses. */
+const swiping = signal(localStorage.getItem('pad') === 'swipe')
+function togglePad() {
+  swiping.value = !swiping.value
+  localStorage.setItem('pad', swiping.value ? 'swipe' : 'arrows')
+}
+
+const Arrows = () => (
+  <>
     <div className="absolute inset-0 grid rotate-45 grid-cols-2 grid-rows-2 gap-px overflow-hidden rounded-full border border-line-strong bg-line">
       {Object.entries(ARROWS).map(([key, turn]) => (
         // Used hundreds of times a day, so the press shows at once and nothing moves.
@@ -145,7 +176,7 @@ const Pad = ({ dimmed }: { dimmed: boolean }) => (
     >
       OK
     </Key>
-  </div>
+  </>
 )
 
 function Volume() {

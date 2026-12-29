@@ -30,6 +30,7 @@ const control = (action: string, more: object = {}) =>
 
 /** Its height is the same whether or not something plays. */
 export function Player() {
+  const cover = useCover(whatPlays())
   if (!tv.value) return null
   const { foreground, mediaAccess, sounding, system } = tv.value
   const media = whatPlays()
@@ -48,9 +49,13 @@ export function Player() {
 
   const usable = blind || Boolean(media)
   return (
-    <section aria-label="Now playing" className="rounded-2xl border border-line p-4 [grid-area:playing]">
+    <section
+      aria-label="Now playing"
+      className="relative isolate overflow-hidden rounded-2xl border border-line p-4 [grid-area:playing]"
+    >
+      <Glow url={cover.url} />
       <div className="flex items-center gap-3.5">
-        <Art media={media} />
+        <Art own={media?.own} cover={cover} />
         <div className="min-w-0 flex-1 *:min-h-[1.45em] *:truncate">
           <p className="text-base font-semibold tracking-[-0.02em]">{title}</p>
           <p className="text-sm text-muted">{artist}</p>
@@ -201,8 +206,27 @@ function Scrubber({ media, playing, app }: { media: Playing | null; playing: boo
   )
 }
 
-/** The first picture that loads, then the icon of the app, then only a glyph. */
-function Art({ media }: { media: Playing | null }) {
+/** The colours of what plays, behind the whole card. A blurred copy needs no access to the picture's pixels. */
+const Glow = ({ url }: { url: string }) => (
+  <div aria-hidden="true" className="absolute -inset-8 -z-1 grid opacity-25 blur-2xl saturate-150">
+    <Swap
+      id={url}
+      enter="animate-fade-in"
+      leave="animate-fade-out"
+      className="size-full [animation-duration:800ms]"
+    >
+      {url && <img src={url} alt="" referrerpolicy="no-referrer" className="size-full object-cover" />}
+    </Swap>
+  </div>
+)
+
+interface Cover {
+  url: string
+  className: string
+}
+
+/** The first picture that loads, then the icon of the app, then nothing. */
+function useCover(media: Playing | null): Cover {
   const [cover, setCover] = useState({ url: '', className: '' })
   const covers = media?.art ?? []
   const icon = media?.package && `/api/apps/icon?package=${encodeURIComponent(media.package)}`
@@ -233,14 +257,17 @@ function Art({ media }: { media: Playing | null }) {
       current = false
     }
   }, [candidates])
+  return cover
+}
 
+function Art({ own, cover }: { own?: boolean; cover: Cover }) {
   return (
     <div
       aria-hidden="true"
       className="framed grid size-13 flex-none place-items-center overflow-hidden rounded-lg bg-raised text-faint"
     >
       {/* telka's own player has no picture, but telka has a sign. */}
-      <div className="[grid-area:1/1]">{media?.own ? <Mark className="size-5" /> : <TvMinimal />}</div>
+      <div className="[grid-area:1/1]">{own ? <Mark className="size-5" /> : <TvMinimal />}</div>
       <Swap
         id={cover.url}
         enter="animate-fade-in"

@@ -199,6 +199,11 @@
       margin: auto 0;
     }
   }
+  .remote:has(.favourites) .pad {
+    @variant not-short {
+      --rest: 424px;
+    }
+  }
 
   input[type="range"] {
     position: absolute;

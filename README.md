@@ -284,7 +284,8 @@ adb -s $TV shell am force-stop dev.telka
 
 telka serves a web page to phones on the same network: a D-pad and a keyboard, app and HDMI
 input switching, power, YouTube and Twitch links, volume, and control of whatever is playing. "Arrange"
-hides apps from "All apps" and pins them to its start; the home screen follows the config. Until the
+hides apps from "All apps" and pins them to its start; the home screen follows the config. The first
+pinned apps and a console are also one tap away on the remote, whose D-pad can become a pad to swipe on. Until the
 first phone is paired, the home screen shows the address, e.g. `http://192.168.0.50:8080`, and a QR
 code of it. Open it and type the code that appears on the TV. "Add to Home Screen" makes it look
 like an app.
