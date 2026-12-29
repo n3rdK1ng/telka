@@ -430,5 +430,8 @@ telka` lists the inputs a TV reports whenever telka comes to the front.
   (Apache License 2.0), its `remotemessage.proto` from
   [androidtv-remote](https://github.com/louis49/androidtv-remote) (MIT). No code of these is
   included.
-- Slint is licensed under GPLv3, a royalty-free license or a commercial one. Check that before
-  distributing binaries.
+
+## License
+
+telka is free software under the [GNU General Public License, version 3](LICENSE) only. It uses
+[Slint](https://slint.dev) under the same license.

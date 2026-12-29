@@ -1,3 +1,5 @@
 /target
 .DS_Store
 /android/telka.keystore
+# The real config of a TV, with its addresses.
+/config.local.toml

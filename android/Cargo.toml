@@ -3,6 +3,7 @@ name = "telka-android"
 version = "0.1.0"
 edition = "2024"
 description = "Packages telka as an Android TV launcher"
+license = "GPL-3.0-only"
 publish = false
 
 # A crate of its own, because link-time optimization needs a library that is only a cdylib.
