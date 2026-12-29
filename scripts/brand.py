@@ -5,7 +5,7 @@
 """Draws every logo and icon file from the mark below: uv run scripts/brand.py
 
 The mark is a lowercase t that holds a 4:3 screen, on a grid of 16 by 14: strokes of 3, gaps of 2.
-ui/chrome.slint, src/remote/web/index.html and android/res/drawable/icon_mark.xml hold copies of MARK.
+ui/chrome.slint, web/src/ui.tsx and android/res/drawable/icon_mark.xml hold copies of MARK.
 """
 import io
 from pathlib import Path
@@ -18,7 +18,7 @@ from fontTools.varLib import instancer
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-WEB = ROOT / "src/remote/web"
+WEB = ROOT / "web/public"
 BRAND = ROOT / "docs/brand"
 
 MARK = "M3 0h3v11h10v3H3V6H0V3h3zM8 3h8v6H8z"

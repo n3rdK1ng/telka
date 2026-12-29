@@ -245,26 +245,28 @@ impl Server {
         (!paired).then(|| Response::error(401, "This device is not paired."))
     }
 
-    /// The page holds nothing private, so it needs no pairing.
+    /// The page holds nothing private, so it needs no pairing. It is written in web/, and built into
+    /// web/dist/ with `bun run build`.
     fn page(&self, request: &Request) -> Response {
+        macro_rules! web {
+            ($file:literal) => {
+                include_bytes!(concat!("../../web/dist/", $file))
+            };
+        }
         let (content_type, body): (_, &[u8]) = match request.path.as_str() {
-            "/" => ("text/html; charset=utf-8", include_bytes!("web/index.html")),
-            "/app.css" => ("text/css; charset=utf-8", include_bytes!("web/app.css")),
-            "/app.js" => (
-                "text/javascript; charset=utf-8",
-                include_bytes!("web/app.js"),
-            ),
-            "/manifest.webmanifest" => (
-                "application/manifest+json",
-                include_bytes!("web/manifest.webmanifest"),
-            ),
-            "/favicon.svg" => ("image/svg+xml", include_bytes!("web/favicon.svg")),
-            "/favicon.ico" => ("image/x-icon", include_bytes!("web/favicon.ico")),
-            "/apple-touch-icon.png" => ("image/png", include_bytes!("web/apple-touch-icon.png")),
-            "/icon-192.png" => ("image/png", include_bytes!("web/icon-192.png")),
-            "/icon-512.png" => ("image/png", include_bytes!("web/icon-512.png")),
-            "/icon-maskable-192.png" => ("image/png", include_bytes!("web/icon-maskable-192.png")),
-            "/icon-maskable-512.png" => ("image/png", include_bytes!("web/icon-maskable-512.png")),
+            "/" => ("text/html; charset=utf-8", web!("index.html")),
+            "/app.css" => ("text/css; charset=utf-8", web!("app.css")),
+            "/app.js" => ("text/javascript; charset=utf-8", web!("app.js")),
+            "/Geist.ttf" => ("font/ttf", web!("Geist.ttf")),
+            "/GeistMono.ttf" => ("font/ttf", web!("GeistMono.ttf")),
+            "/manifest.webmanifest" => ("application/manifest+json", web!("manifest.webmanifest")),
+            "/favicon.svg" => ("image/svg+xml", web!("favicon.svg")),
+            "/favicon.ico" => ("image/x-icon", web!("favicon.ico")),
+            "/apple-touch-icon.png" => ("image/png", web!("apple-touch-icon.png")),
+            "/icon-192.png" => ("image/png", web!("icon-192.png")),
+            "/icon-512.png" => ("image/png", web!("icon-512.png")),
+            "/icon-maskable-192.png" => ("image/png", web!("icon-maskable-192.png")),
+            "/icon-maskable-512.png" => ("image/png", web!("icon-maskable-512.png")),
             _ => return Response::error(404, "There is nothing here."),
         };
         let mut response = Response::new(200, content_type, body)
@@ -272,7 +274,7 @@ impl Server {
             .with(
                 "Content-Security-Policy",
                 "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-                 img-src 'self' data: https:; connect-src 'self'; manifest-src 'self'; \
+                 img-src 'self' data: https:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
                  frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             )
             .with("Referrer-Policy", "no-referrer");

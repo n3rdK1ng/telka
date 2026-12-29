@@ -38,7 +38,7 @@ impl Host for FakeTv {
         Ok(())
     }
     fn icon(&self, _: &str) -> Option<Vec<u8>> {
-        Some(include_bytes!("web/icon-192.png").to_vec())
+        Some(include_bytes!("../../web/dist/icon-192.png").to_vec())
     }
     fn launch(&self, package: &str) -> Result<(), String> {
         self.log(format!("launch {package}"));
@@ -279,9 +279,9 @@ fn nothing_but_the_page_works_without_pairing() {
 }
 
 #[test]
-fn every_icon_of_the_page_is_served() {
+fn every_file_of_the_page_is_served() {
     let tv = Fixture::new();
-    let manifest = include_str!("web/manifest.webmanifest");
+    let manifest = include_str!("../../web/dist/manifest.webmanifest");
     let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
     let mut icons: Vec<_> = manifest["icons"].as_array().unwrap().iter().collect();
     let linked = [
@@ -290,10 +290,19 @@ fn every_icon_of_the_page_is_served() {
         json!({ "src": "/apple-touch-icon.png", "type": "image/png" }),
     ];
     icons.extend(&linked);
-    let page = include_str!("web/index.html");
+    let page = include_str!("../../web/dist/index.html");
     for icon in &linked {
         let href = format!("href={}", icon["src"]);
         assert!(page.contains(&href), "{href}");
+    }
+    for path in ["/app.js", "/app.css"] {
+        assert!(page.contains(&format!("\"{path}\"")), "{path}");
+        assert_eq!(tv.send("GET", path, "", "").status, 200, "{path}");
+    }
+    let style = include_str!("../../web/dist/app.css");
+    for font in ["/Geist.ttf", "/GeistMono.ttf"] {
+        assert!(style.contains(font), "{font}");
+        assert_eq!(tv.send("GET", font, "", "").status, 200, "{font}");
     }
     for icon in icons {
         let path = icon["src"].as_str().unwrap();

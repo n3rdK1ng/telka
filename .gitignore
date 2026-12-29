@@ -1,4 +1,5 @@
 /target
+/web/node_modules
 .DS_Store
 /android/telka.keystore
 # The real config of a TV, with its addresses.

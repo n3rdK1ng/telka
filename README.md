@@ -358,6 +358,17 @@ pairing with that service.
 is only an address on the internet (HTTPS, no IP address or local name), or the id of a YouTube video, the phone loads the picture from there; the
 TV downloads nothing. Otherwise the app's icon is shown. `adb logcat -s telka` lists what each app offers.
 
+**The page** is in [`web/`](web): TypeScript, [Preact](https://preactjs.com) with signals,
+[Tailwind CSS](https://tailwindcss.com) and [Lucide](https://lucide.dev) icons. telka is built with what is in
+`web/dist`, so Rust alone is enough unless the page changes. To change it, with [Bun](https://bun.sh):
+
+```sh
+cd web && bun install
+bun dev                              # with a pretend TV; /?tv=asleep and others are in dev/tv.ts
+TV=http://192.168.0.50:8080 bun dev  # with a real one, paired once more
+bun run check                        # types, lint, tests, and the build into web/dist
+```
+
 **API.** JSON over HTTP, with the cookie from pairing or `Authorization: Bearer <token>`. An error
 is `{"error": "message for the user"}` with a 4xx or 5xx status.
 
